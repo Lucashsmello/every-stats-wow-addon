@@ -1,0 +1,26 @@
+# OS & Thumbnails
+Thumbs.db
+Desktop.ini
+.DS_Store
+*.lnk
+
+# Editors & IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# WoW / Addon Packager & Build Artifacts
+.release/
+*.zip
+*.bak
+*.log
+*.tmp
+
+# Simulator / Screenshot Outputs
+*.png
+*.webp
+screenshot.*
+wow-sim.log
+WTF/
