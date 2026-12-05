@@ -1,0 +1,342 @@
+local _, ESFN = ...
+ESFN = ESFN or {}
+
+-- Named HUD Layout Profiles, Starter Presets, Global CI settings, and Import/Export.
+local ProfileManager = {}
+ESFN.ProfileManager = ProfileManager
+
+local function deepCopy(t)
+    if type(t) ~= "table" then return t end
+    local copy = {}
+    for k, v in pairs(t) do
+        copy[k] = deepCopy(v)
+    end
+    return copy
+end
+
+function ProfileManager.CreateDefaultProfile()
+    return {
+        locked = true,
+        snapToGrid = true,
+        gridSize = 8,
+        showCI = true,
+        ciLevel = 95, -- 90 | 95 | 99
+        panels = {
+            ["panel_top_bar"] = {
+                name = "Top Telemetry Bar",
+                enabled = true,
+                layout = "HORIZONTAL", -- HORIZONTAL | VERTICAL | GRID | FLOATING
+                gridCols = 2,
+                anchor = { point = "TOP", relativeTo = "UIParent", relativePoint = "TOP", x = 0, y = -8 },
+                style = {
+                    font = "Friz Quadrata",
+                    fontSize = 12,
+                    fontFlags = "OUTLINE",
+                    bgColor = { 0.05, 0.06, 0.09, 0.78 },
+                    borderColor = { 0.18, 0.55, 0.75, 0.85 },
+                    borderSize = 1,
+                    padding = 6,
+                    spacing = 14,
+                    scale = 1.0,
+                    strata = "MEDIUM",
+                },
+                visibility = {
+                    mode = "ALWAYS", -- ALWAYS | IN_COMBAT | OUT_OF_COMBAT | NON_RESTED | INSTANCE_ONLY
+                    fadeAlpha = 0.25,
+                },
+                metrics = {
+                    { id = "move.speed_pct", timeframe = "live", label = "SPD", showCI = "inherit", colorMode = "dynamic" },
+                    { id = "xp.per_hour", timeframe = "rolling15m", label = "XP/h", showCI = "inherit", colorMode = "dynamic" },
+                    { id = "xp.eta", timeframe = "rolling15m", label = "ETA", showCI = "inherit", colorMode = "dynamic" },
+                    { id = "econ.gold_per_hour", timeframe = "session", label = "G/h", showCI = "inherit", colorMode = "dynamic" },
+                    { id = "luck.composite", timeframe = "live", label = "Luck", showCI = "inherit", colorMode = "dynamic" },
+                    { id = "combat.dps", timeframe = "live", label = "DPS", showCI = "inherit", colorMode = "dynamic" },
+                },
+            },
+            ["panel_grind_box"] = {
+                name = "Nerd Grind & Probability Box",
+                enabled = true,
+                layout = "VERTICAL",
+                gridCols = 2,
+                anchor = { point = "TOPRIGHT", relativeTo = "UIParent", relativePoint = "TOPRIGHT", x = -16, y = -220 },
+                style = {
+                    font = "Friz Quadrata",
+                    fontSize = 11,
+                    fontFlags = "OUTLINE",
+                    bgColor = { 0.05, 0.06, 0.09, 0.72 },
+                    borderColor = { 0.25, 0.25, 0.32, 0.80 },
+                    borderSize = 1,
+                    padding = 7,
+                    spacing = 5,
+                    scale = 1.0,
+                    strata = "MEDIUM",
+                },
+                visibility = {
+                    mode = "ALWAYS",
+                    fadeAlpha = 0.25,
+                },
+                metrics = {
+                    { id = "luck.crit", timeframe = "session", label = "Crit", showCI = "inherit", colorMode = "dynamic" },
+                    { id = "prob.streak_rarity", timeframe = "live", label = "Streak", showCI = "inherit", colorMode = "dynamic" },
+                    { id = "prob.death_before_ding", timeframe = "session", label = "P(Die)", showCI = "inherit", colorMode = "dynamic" },
+                    { id = "combat.top_spell", timeframe = "session", label = "Top Spell", showCI = "inherit", colorMode = "dynamic" },
+                    { id = "grind.top_mob", timeframe = "session", label = "Top Mob", showCI = "inherit", colorMode = "dynamic" },
+                    { id = "move.top_zone", timeframe = "session", label = "Top Zone", showCI = "inherit", colorMode = "dynamic" },
+                },
+            },
+            ["panel_floating_speed"] = {
+                name = "Floating Luck Badge",
+                enabled = false,
+                layout = "FLOATING",
+                gridCols = 1,
+                anchor = { point = "CENTER", relativeTo = "UIParent", relativePoint = "CENTER", x = 0, y = -180 },
+                style = {
+                    font = "Friz Quadrata",
+                    fontSize = 13,
+                    fontFlags = "THICKOUTLINE",
+                    bgColor = { 0, 0, 0, 0 },
+                    borderColor = { 0, 0, 0, 0 },
+                    borderSize = 0,
+                    padding = 4,
+                    spacing = 8,
+                    scale = 1.0,
+                    strata = "MEDIUM",
+                },
+                visibility = {
+                    mode = "ALWAYS",
+                    fadeAlpha = 0.25,
+                },
+                metrics = {
+                    { id = "luck.composite", timeframe = "session", label = "", showCI = "inherit", colorMode = "dynamic" },
+                },
+            },
+        },
+    }
+end
+
+function ProfileManager.GetStarterPresetNames()
+    return { "Full Nerd HUD", "Minimalist Bar", "PvP Hunter", "Gatherer" }
+end
+
+function ProfileManager.CreatePresetProfile(presetName)
+    local base = ProfileManager.CreateDefaultProfile()
+    if presetName == "Minimalist Bar" then
+        base.panels["panel_grind_box"].enabled = false
+        base.panels["panel_floating_speed"].enabled = false
+        base.panels["panel_top_bar"].metrics = {
+            { id = "move.speed_pct", timeframe = "live", label = "SPD", showCI = "inherit", colorMode = "dynamic" },
+            { id = "xp.per_hour", timeframe = "rolling15m", label = "XP/h", showCI = "inherit", colorMode = "dynamic", showSparkline = true },
+            { id = "econ.gold_per_hour", timeframe = "session", label = "G/h", showCI = "inherit", colorMode = "dynamic" },
+            { id = "luck.composite", timeframe = "live", label = "Luck", showCI = "inherit", colorMode = "dynamic" },
+            { id = "combat.dps", timeframe = "live", label = "DPS", showCI = "inherit", colorMode = "dynamic" },
+        }
+    elseif presetName == "PvP Hunter" then
+        base.panels["panel_top_bar"].name = "PvP Hunter Bar"
+        base.panels["panel_top_bar"].metrics = {
+            { id = "combat.rogues_killed", timeframe = "alltime", label = "Rogues", showCI = "inherit", colorMode = "dynamic" },
+            { id = "combat.rogues_killed_today", timeframe = "alltime", label = "Today", showCI = "inherit", colorMode = "dynamic" },
+            { id = "pvp.streak", timeframe = "session", label = "Streak", showCI = "inherit", colorMode = "dynamic" },
+            { id = "pvp.honor_hr", timeframe = "session", label = "Honor/h", showCI = "inherit", colorMode = "dynamic" },
+            { id = "pvp.nemesis", timeframe = "alltime", label = "Nemesis", showCI = "inherit", colorMode = "dynamic" },
+            { id = "luck.composite", timeframe = "live", label = "Luck", showCI = "inherit", colorMode = "dynamic" },
+        }
+        base.panels["panel_grind_box"].name = "Combat & Survival"
+        base.panels["panel_grind_box"].metrics = {
+            { id = "combat.dps", timeframe = "live", label = "DPS", showCI = "inherit", colorMode = "dynamic", showSparkline = true },
+            { id = "quirky.near_death", timeframe = "session", label = "Escapes", showCI = "inherit", colorMode = "dynamic" },
+            { id = "combat.kd_ratio", timeframe = "session", label = "K/D", showCI = "inherit", colorMode = "dynamic" },
+        }
+    elseif presetName == "Gatherer" then
+        base.panels["panel_top_bar"].name = "Gatherer Bar"
+        base.panels["panel_top_bar"].metrics = {
+            { id = "move.speed_pct", timeframe = "live", label = "SPD", showCI = "inherit", colorMode = "dynamic" },
+            { id = "prof.nodes_hr", timeframe = "session", label = "Nodes/h", showCI = "inherit", colorMode = "dynamic", showSparkline = true },
+            { id = "econ.bag_space", timeframe = "live", label = "Bags", showCI = "inherit", colorMode = "dynamic", showBar = true },
+            { id = "econ.grey_value", timeframe = "live", label = "Trash", showCI = "inherit", colorMode = "dynamic" },
+            { id = "econ.gold_per_hour", timeframe = "session", label = "G/h", showCI = "inherit", colorMode = "dynamic" },
+        }
+        base.panels["panel_grind_box"].enabled = false
+    else -- "Full Nerd HUD"
+        base.panels["panel_top_bar"].metrics[2].showSparkline = true
+        base.panels["panel_top_bar"].metrics[6].showSparkline = true
+    end
+    return base
+end
+
+function ProfileManager:ApplyPreset(presetName)
+    local db = ESFN.DataStore.globalDB
+    local newProfile = ProfileManager.CreatePresetProfile(presetName)
+    db.profiles[self.activeProfileName] = newProfile
+    self.profile = newProfile
+    self:NotifyChange()
+end
+
+function ProfileManager:Init()
+    local db = ESFN.DataStore.globalDB
+    db.profiles = db.profiles or {}
+    db.charProfileMap = db.charProfileMap or {}
+
+    if not db.profiles["Default"] then
+        db.profiles["Default"] = ProfileManager.CreateDefaultProfile()
+    end
+
+    local charKey = ESFN:GetPlayerKey()
+    local activeName = db.charProfileMap[charKey] or "Default"
+    if not db.profiles[activeName] then
+        activeName = "Default"
+        db.charProfileMap[charKey] = activeName
+    end
+
+    self.activeProfileName = activeName
+    self.profile = db.profiles[activeName]
+    self.callbacks = {}
+end
+
+function ProfileManager:OnChange(fn)
+    self.callbacks = self.callbacks or {}
+    table.insert(self.callbacks, fn)
+end
+
+function ProfileManager:NotifyChange()
+    if not self.callbacks then return end
+    for i = 1, #self.callbacks do
+        pcall(self.callbacks[i], self.profile)
+    end
+end
+
+function ProfileManager:GetProfile()
+    return self.profile
+end
+
+function ProfileManager:GetProfileNames()
+    local names = {}
+    for name in pairs(ESFN.DataStore.globalDB.profiles) do
+        names[#names + 1] = name
+    end
+    table.sort(names)
+    return names
+end
+
+function ProfileManager:SwitchProfile(name)
+    local db = ESFN.DataStore.globalDB
+    if not db.profiles[name] then return false end
+    self.activeProfileName = name
+    db.charProfileMap[ESFN:GetPlayerKey()] = name
+    self.profile = db.profiles[name]
+    self:NotifyChange()
+    return true
+end
+
+function ProfileManager:CreateProfile(name, cloneFromName)
+    local db = ESFN.DataStore.globalDB
+    if not name or name == "" or db.profiles[name] then return false end
+    if cloneFromName and db.profiles[cloneFromName] then
+        db.profiles[name] = deepCopy(db.profiles[cloneFromName])
+    else
+        db.profiles[name] = ProfileManager.CreateDefaultProfile()
+    end
+    return self:SwitchProfile(name)
+end
+
+function ProfileManager:DeleteProfile(name)
+    local db = ESFN.DataStore.globalDB
+    if name == "Default" or not db.profiles[name] then return false end
+    db.profiles[name] = nil
+    if self.activeProfileName == name then
+        self:SwitchProfile("Default")
+    end
+    return true
+end
+
+function ProfileManager:SetLocked(locked)
+    self.profile.locked = locked and true or false
+    self:NotifyChange()
+end
+
+function ProfileManager:IsLocked()
+    return self.profile.locked ~= false
+end
+
+function ProfileManager:SetShowCI(enabled)
+    self.profile.showCI = enabled and true or false
+    self:NotifyChange()
+end
+
+function ProfileManager:GetShowCI()
+    return self.profile.showCI ~= false
+end
+
+function ProfileManager:SetCILevel(level)
+    if level == 90 or level == 95 or level == 99 then
+        self.profile.ciLevel = level
+        self:NotifyChange()
+    end
+end
+
+function ProfileManager:GetCILevel()
+    return self.profile.ciLevel or 95
+end
+
+function ProfileManager:ResolveMetricShowCI(metricSlot)
+    if metricSlot and metricSlot.showCI == "on" then return true end
+    if metricSlot and metricSlot.showCI == "off" then return false end
+    return self:GetShowCI()
+end
+
+function ProfileManager:AddPanel(name, layout)
+    local id = "panel_" .. tostring(time and time() or math.random(1000, 9999)) .. "_" .. tostring(math.random(100, 999))
+    local isFloating = (layout == "FLOATING")
+    self.profile.panels[id] = {
+        name = name or ("Custom Panel " .. tostring(math.random(1, 99))),
+        enabled = true,
+        layout = layout or "HORIZONTAL",
+        gridCols = 2,
+        anchor = { point = "CENTER", relativeTo = "UIParent", relativePoint = "CENTER", x = 0, y = 0 },
+        style = {
+            font = "Friz Quadrata",
+            fontSize = 12,
+            fontFlags = isFloating and "THICKOUTLINE" or "OUTLINE",
+            bgColor = isFloating and { 0, 0, 0, 0 } or { 0.05, 0.06, 0.09, 0.75 },
+            borderColor = isFloating and { 0, 0, 0, 0 } or { 0.25, 0.25, 0.35, 0.85 },
+            borderSize = isFloating and 0 or 1,
+            padding = 6,
+            spacing = 10,
+            scale = 1.0,
+            strata = "MEDIUM",
+        },
+        visibility = { mode = "ALWAYS", fadeAlpha = 0.25 },
+        metrics = {
+            { id = "move.speed_pct", timeframe = "live", label = "SPD", showCI = "inherit", colorMode = "dynamic" },
+        },
+    }
+    self:NotifyChange()
+    return id
+end
+
+function ProfileManager:DeletePanel(panelId)
+    if self.profile.panels[panelId] then
+        self.profile.panels[panelId] = nil
+        self:NotifyChange()
+        return true
+    end
+    return false
+end
+
+function ProfileManager:ExportActiveProfile()
+    return ESFN.Serializer.Export(self.profile)
+end
+
+function ProfileManager:ImportProfile(encoded, targetName)
+    local tbl, err = ESFN.Serializer.Import(encoded)
+    if not tbl then return false, err end
+    if type(tbl.panels) ~= "table" then
+        return false, "Imported data does not contain valid panels"
+    end
+    local db = ESFN.DataStore.globalDB
+    local name = (targetName and targetName ~= "") and targetName or ("Imported_" .. tostring(time and time() or 1))
+    db.profiles[name] = tbl
+    self:SwitchProfile(name)
+    return true, name
+end
+
+return ProfileManager

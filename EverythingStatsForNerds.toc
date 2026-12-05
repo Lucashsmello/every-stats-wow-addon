@@ -1,0 +1,49 @@
+## Interface: 16001
+## Title: |cff00d4ffEverything Stats|r |cffaaaaaaFor Nerds|r
+## Notes: Deeply customizable telemetry, statistical confidence intervals, Luck & RNG Z-scores, live probability calculators, and unlimited multi-panel HUD for WoW Forever.
+## Author: EverythingStatsForNerds
+## Version: 1.0.0
+## SavedVariables: EverythingStatsForNerdsDB
+## SavedVariablesPerCharacter: EverythingStatsForNerdsCharDB
+
+# Locales
+Locales\enUS.lua
+
+# Core & Pure-Lua Statistical Engines
+Core\Init.lua
+Core\EventBus.lua
+Core\RollingWindow.lua
+Core\StatsMath.lua
+Core\LuckMath.lua
+Core\ProbabilityMath.lua
+Core\Formatter.lua
+Core\Serializer.lua
+Core\DataStore.lua
+Core\ProfileManager.lua
+
+# Data Collector Engines
+Engines\MovementEngine.lua
+Engines\LevelingEconomyEngine.lua
+Engines\LuckEngine.lua
+Engines\CombatEngine.lua
+Engines\PvPEngine.lua
+Engines\ProfessionsEngine.lua
+Engines\SocialQuirkyEngine.lua
+
+# Metrics Registry
+Metrics\Registry.lua
+Metrics\MovementMetrics.lua
+Metrics\LevelingEconomyMetrics.lua
+Metrics\LuckProbabilityMetrics.lua
+Metrics\CombatSpellMetrics.lua
+Metrics\PvPProfessionSocialMetrics.lua
+
+# UI, Tooltips, Dashboard & Config
+UI\SparklineRenderer.lua
+UI\TooltipBuilder.lua
+UI\PanelManager.lua
+UI\Dashboard.lua
+Config\OptionsFrame.lua
+
+# Automated Self-Test Suite
+Tests\SelfTest.lua

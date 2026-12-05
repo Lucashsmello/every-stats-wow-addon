@@ -1,0 +1,377 @@
+local _, ESFN = ...
+ESFN = ESFN or {}
+
+-- Reload-safe Session + Per-Character Lifetime + Account-Wide Totals persistence layer.
+local DataStore = {}
+ESFN.DataStore = DataStore
+
+local function newStatBucket()
+    return {
+        startedAt = time and time() or 0,
+        elapsed = 0,
+        -- Movement & Travel
+        distanceYards = 0,
+        distanceCurrentLevel = 0,
+        peakSpeed = 0,
+        jumps = 0,
+        timeOnFoot = 0,
+        timeMounted = 0,
+        timeFlying = 0,
+        timeSwimming = 0,
+        timeIdle = 0,
+        timeDead = 0,
+        timeMoving = 0,
+        taxisTaken = 0,
+        taxiGoldSpent = 0,
+        hearthstonesUsed = 0,
+        zones = {},        -- [zoneName] = seconds
+        -- Leveling, Grinding, Downtime & Economy
+        xpGained = 0,
+        levelsGained = 0,
+        kills = 0,
+        killXP = 0,
+        killXPCount = 0,
+        questXP = 0,
+        questsCompleted = 0,
+        repGained = 0,
+        repByFaction = {}, -- [faction] = amount
+        goldNet = 0,
+        goldLooted = 0,
+        goldQuest = 0,
+        goldVendor = 0,
+        goldRepair = 0,
+        goldSpent = 0,
+        lootVendorValue = 0,
+        durabilityLossCost = 0,
+        timeDrinking = 0,
+        timeBandaging = 0,
+        timeGhost = 0,
+        consumablesUsed = 0,
+        consumableGold = 0,
+        consumablesByName = {}, -- [itemName] = count
+        lootByQuality = { [0] = 0, [1] = 0, [2] = 0, [3] = 0, [4] = 0, [5] = 0 },
+        killsSinceBlue = 0,
+        killsSinceEpic = 0,
+        timeSinceBlue = 0,
+        timeSinceEpic = 0,
+        mobsKilled = {},     -- [mobName] = count
+        mobTypesKilled = {}, -- [creatureType] = count
+        -- Luck & RNG
+        critAttempts = 0,
+        critHits = 0,
+        critExpectedSum = 0,
+        critVarianceSum = 0,
+        critCurrentStreak = 0,    -- >0 crit streak, <0 non-crit drought
+        critBestStreak = 0,
+        critWorstDrought = 0,
+        rollCount = 0,
+        rollSum = 0,
+        rollMaxSum = 0,
+        lastRoll = nil,
+        groupRolls = 0,
+        groupRollWins = 0,
+        groupRollExpectedWins = 0,
+        rollWinStreak = 0,
+        avoidAttempts = 0,
+        avoidMisses = 0,
+        avoidDodges = 0,
+        avoidParries = 0,
+        avoidResists = 0,
+        procAttempts = 0,
+        procTriggers = 0,
+        dropTargets = {}, -- [itemName] = { rate = 0.05, kills = 0, drops = 0, dryKills = 0 }
+        -- Combat, Spells, Tempo & Records
+        damageDealt = 0,
+        overkill = 0,
+        healingDone = 0,
+        overhealing = 0,
+        damageTaken = 0,
+        combatTime = 0,
+        actionsCount = 0,
+        gcdActiveTime = 0,
+        manaSpent = 0,
+        manaRegenObserved = 0,
+        timeIn5SR = 0,
+        timeOut5SR = 0,
+        deaths = 0,
+        pvpKills = 0,
+        pvpDeaths = 0,
+        roguesKilled = 0,
+        roguesKilledToday = 0,
+        roguesDayKey = "",
+        pvpKillsByClass = {}, -- [classFile] = count (e.g. "ROGUE", "MAGE")
+        pvpDeathsByClass = {},
+        pvpKilledBy = {},     -- [playerName] = count
+        pvpCurrentStreak = 0,
+        pvpBestStreak = 0,
+        honorGained = 0,
+        -- Professions, Gathering & Bags
+        nodesGatheredTotal = 0,
+        nodesGathered = {},   -- [profType] = count
+        skillUps = 0,
+        skillAttempts = 0,
+        bagFreeSlots = 0,
+        bagTotalSlots = 0,
+        greyTrashValue = 0,
+        tradeGoldNet = 0,
+        mailGoldNet = 0,
+        -- Social & Quirky
+        timeSolo = 0,
+        timeParty = 0,
+        timeRaid = 0,
+        chatMessagesSent = 0,
+        whispersSent = 0,
+        emotesUsed = 0,
+        nearDeathEscapes = 0,
+        fallSurvives = 0,
+        killsSinceDeath = 0,
+        timeSinceDeath = 0,
+        spellsUsed = {}, -- [spellName] = count
+        killedBy = {},   -- [mobName] = count
+        records = {
+            biggestHit = { amount = 0, spell = "", target = "" },
+            biggestCrit = { amount = 0, spell = "", target = "" },
+            biggestHeal = { amount = 0, spell = "", target = "" },
+            biggestTaken = { amount = 0, spell = "", source = "" },
+        },
+        peak15m = {
+            xpPerHour = 0, mobXpPerHour = 0, questXpPerHour = 0,
+            killsPerHour = 0, goldPerHour = 0, honorPerHour = 0, nodesPerHour = 0,
+        },
+        peak60m = {
+            xpPerHour = 0, mobXpPerHour = 0, questXpPerHour = 0,
+            killsPerHour = 0, goldPerHour = 0, honorPerHour = 0, nodesPerHour = 0,
+        },
+    }
+end
+
+local function ensureFields(dst, template)
+    for k, v in pairs(template) do
+        if dst[k] == nil then
+            if type(v) == "table" then
+                dst[k] = {}
+                ensureFields(dst[k], v)
+            else
+                dst[k] = v
+            end
+        elseif type(v) == "table" and type(dst[k]) == "table" then
+            ensureFields(dst[k], v)
+        end
+    end
+end
+
+function DataStore:Init()
+    _G.EverythingStatsForNerdsDB = _G.EverythingStatsForNerdsDB or {}
+    _G.EverythingStatsForNerdsCharDB = _G.EverythingStatsForNerdsCharDB or {}
+
+    self.globalDB = _G.EverythingStatsForNerdsDB
+    self.charDB = _G.EverythingStatsForNerdsCharDB
+
+    self.globalDB.accountTotals = self.globalDB.accountTotals or newStatBucket()
+    ensureFields(self.globalDB.accountTotals, newStatBucket())
+
+    self.charDB.lifetime = self.charDB.lifetime or newStatBucket()
+    ensureFields(self.charDB.lifetime, newStatBucket())
+
+    self.charDB.sessionHistory = self.charDB.sessionHistory or {}
+    self.charDB.heatmap = self.charDB.heatmap or {}
+
+    if not self.charDB.session then
+        self.charDB.session = newStatBucket()
+    else
+        ensureFields(self.charDB.session, newStatBucket())
+    end
+
+    self.session = self.charDB.session
+    self.lifetime = self.charDB.lifetime
+    self.account = self.globalDB.accountTotals
+    self.history = self.charDB.sessionHistory
+    self.heatmap = self.charDB.heatmap
+end
+
+function DataStore:OnEnteringWorld(isInitialLogin, isReloadingUi)
+    if not self.charDB then self:Init() end
+    -- Preserve session across /reload; start fresh on true initial login
+    if isInitialLogin and not isReloadingUi then
+        local now = time and time() or 0
+        local lastSaved = self.charDB.lastSavedAt or 0
+        -- Continue session if user relogged within 5 minutes (optional convenience); else fresh session
+        if (now - lastSaved) > 300 then
+            self:ResetSession()
+        end
+    end
+end
+
+function DataStore:SaveSessionTimestamp()
+    if self.charDB then
+        self.charDB.lastSavedAt = time and time() or 0
+        self:ArchiveCurrentSession(false)
+    end
+end
+
+function DataStore:ArchiveCurrentSession(force)
+    local s = self.session
+    if not s then return end
+    if not force and (s.elapsed or 0) < 60 then return end
+    if s._archivedThisRun and not force then return end
+    s._archivedThisRun = true
+
+    local luckZ = 0
+    if ESFN.LuckEngine and ESFN.LuckEngine.GetCompositeLuck then
+        local res = ESFN.LuckEngine:GetCompositeLuck("session")
+        if res and res.ready then luckZ = res.z end
+    end
+
+    local entry = {
+        date = date and date("%Y-%m-%d") or "today",
+        time = date and date("%H:%M") or "00:00",
+        duration = math.floor(s.elapsed or 0),
+        xpGained = s.xpGained or 0,
+        xpPerHour = (s.elapsed and s.elapsed > 0) and ((s.xpGained or 0) / s.elapsed * 3600) or 0,
+        goldNet = s.goldNet or 0,
+        kills = s.kills or 0,
+        deaths = s.deaths or 0,
+        critPct = (s.critAttempts and s.critAttempts > 0) and ((s.critHits or 0) / s.critAttempts * 100) or 0,
+        luckZ = luckZ,
+        roguesKilled = s.roguesKilled or 0,
+    }
+
+    self.history = self.history or {}
+    table.insert(self.history, 1, entry)
+    while #self.history > 20 do
+        table.remove(self.history)
+    end
+    if self.charDB then
+        self.charDB.sessionHistory = self.history
+    end
+end
+
+function DataStore:RecordHeatmapTick(dt, xpDelta, killDelta, deathDelta)
+    if not self.heatmap then return end
+    local t = date and date("*t") or { wday = 1, hour = 12 }
+    local wday = t.wday or 1 -- 1=Sun .. 7=Sat
+    local hour = t.hour or 0 -- 0..23
+    self.heatmap[wday] = self.heatmap[wday] or {}
+    local cell = self.heatmap[wday][hour]
+    if not cell then
+        cell = { seconds = 0, xp = 0, kills = 0, deaths = 0 }
+        self.heatmap[wday][hour] = cell
+    end
+    cell.seconds = cell.seconds + (dt or 0)
+    cell.xp = cell.xp + (xpDelta or 0)
+    cell.kills = cell.kills + (killDelta or 0)
+    cell.deaths = cell.deaths + (deathDelta or 0)
+end
+
+function DataStore:GetPersonalBests()
+    local best = { xpPerHour = 0, goldNet = 0, kills = 0, duration = 0 }
+    for _, h in ipairs(self.history or {}) do
+        if (h.xpPerHour or 0) > best.xpPerHour then best.xpPerHour = h.xpPerHour end
+        if (h.goldNet or 0) > best.goldNet then best.goldNet = h.goldNet end
+        if (h.kills or 0) > best.kills then best.kills = h.kills end
+        if (h.duration or 0) > best.duration then best.duration = h.duration end
+    end
+    return best
+end
+
+function DataStore:ResetSession()
+    self:ArchiveCurrentSession(false)
+    -- Preserve pinned drop targets across session resets
+    local savedTargets = {}
+    if self.session and self.session.dropTargets then
+        for name, info in pairs(self.session.dropTargets) do
+            savedTargets[name] = { rate = info.rate, kills = 0, drops = 0, dryKills = 0 }
+        end
+    end
+    self.charDB.session = newStatBucket()
+    self.charDB.session.dropTargets = savedTargets
+    self.session = self.charDB.session
+
+    if ESFN.MovementEngine and ESFN.MovementEngine.ResetRolling then ESFN.MovementEngine:ResetRolling() end
+    if ESFN.LevelingEconomyEngine and ESFN.LevelingEconomyEngine.ResetRolling then ESFN.LevelingEconomyEngine:ResetRolling() end
+    if ESFN.LuckEngine and ESFN.LuckEngine.ResetRolling then ESFN.LuckEngine:ResetRolling() end
+    if ESFN.CombatEngine and ESFN.CombatEngine.ResetRolling then ESFN.CombatEngine:ResetRolling() end
+    if ESFN.PvPEngine and ESFN.PvPEngine.ResetRolling then ESFN.PvPEngine:ResetRolling() end
+    if ESFN.ProfessionsEngine and ESFN.ProfessionsEngine.ResetRolling then ESFN.ProfessionsEngine:ResetRolling() end
+    if ESFN.SocialQuirkyEngine and ESFN.SocialQuirkyEngine.ResetRolling then ESFN.SocialQuirkyEngine:ResetRolling() end
+end
+
+-- Increment a numeric scalar field across session, lifetime, and account totals
+function DataStore:AddScalar(field, amount)
+    if not amount or amount == 0 then return end
+    self.session[field] = (self.session[field] or 0) + amount
+    self.lifetime[field] = (self.lifetime[field] or 0) + amount
+    self.account[field] = (self.account[field] or 0) + amount
+end
+
+-- Increment a keyed table counter (e.g. spellsUsed["Frostbolt"], mobsKilled["Kobold"])
+function DataStore:AddMapCount(mapField, key, amount)
+    if not key or key == "" then return end
+    amount = amount or 1
+    self.session[mapField][key] = (self.session[mapField][key] or 0) + amount
+    self.lifetime[mapField][key] = (self.lifetime[mapField][key] or 0) + amount
+    self.account[mapField][key] = (self.account[mapField][key] or 0) + amount
+end
+
+-- Ensure daily counters reset automatically at midnight (local date)
+function DataStore:EnsureToday(bucket)
+    if not bucket then return end
+    local today = date and date("%Y-%m-%d") or "today"
+    if bucket.roguesDayKey ~= today then
+        bucket.roguesDayKey = today
+        bucket.roguesKilledToday = 0
+    end
+end
+
+function DataStore:UpdatePeakRate(peakTableKey, metricKey, value)
+    if not value or value <= 0 then return end
+    for _, b in ipairs({ self.session, self.lifetime, self.account }) do
+        if b and b[peakTableKey] and value > (b[peakTableKey][metricKey] or 0) then
+            b[peakTableKey][metricKey] = value
+        end
+    end
+end
+
+function DataStore:RecordRogueKill()
+    for _, b in ipairs({ self.session, self.lifetime, self.account }) do
+        self:EnsureToday(b)
+        b.roguesKilled = (b.roguesKilled or 0) + 1
+        b.roguesKilledToday = (b.roguesKilledToday or 0) + 1
+    end
+end
+
+-- Helper to fetch the right bucket for a timeframe ("session" | "alltime" | "account")
+function DataStore:GetBucket(timeframe)
+    if timeframe == "alltime" then
+        return self.lifetime
+    elseif timeframe == "account" then
+        return self.account
+    end
+    return self.session
+end
+
+-- Helper to return sorted Top-N entries from a keyed count map
+function DataStore.GetTopN(mapTable, limit)
+    limit = limit or 10
+    local list = {}
+    local total = 0
+    if not mapTable then return list, 0 end
+    for k, v in pairs(mapTable) do
+        if type(v) == "number" and v > 0 then
+            total = total + v
+            list[#list + 1] = { key = k, value = v }
+        end
+    end
+    table.sort(list, function(a, b)
+        if a.value ~= b.value then return a.value > b.value end
+        return tostring(a.key) < tostring(b.key)
+    end)
+    if #list > limit then
+        local trimmed = {}
+        for i = 1, limit do trimmed[i] = list[i] end
+        return trimmed, total
+    end
+    return list, total
+end
+
+return DataStore

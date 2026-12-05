@@ -1,0 +1,42 @@
+local _, ESFN = ...
+ESFN.L = ESFN.L or {}
+
+local L = setmetatable(ESFN.L, {
+    __index = function(t, k)
+        return k
+    end,
+})
+
+L["ADDON_NAME"] = "Everything Stats For Nerds"
+L["ADDON_SHORT"] = "ESFN"
+L["LOADED_MSG"] = "|cff00d4ffEverything Stats For Nerds|r v%s loaded. Type |cffffd100/esfn|r for commands."
+
+-- Categories
+L["CAT_MOVEMENT"] = "Movement & World"
+L["CAT_LEVELING"] = "Leveling, Grinding & Economy"
+L["CAT_LUCK"] = "Luck & Probabilities"
+L["CAT_COMBAT"] = "Combat, Spells & Records"
+
+-- Timeframes
+L["TF_LIVE"] = "Live"
+L["TF_ROLLING5M"] = "5m Rolling"
+L["TF_ROLLING15M"] = "15m Rolling"
+L["TF_ROLLING60M"] = "60m Rolling"
+L["TF_SESSION"] = "Session"
+L["TF_ALLTIME"] = "All-Time"
+
+-- Luck Tiers
+L["TIER_BLESSED"] = "Blessed"
+L["TIER_LUCKY"] = "Lucky"
+L["TIER_AVERAGE"] = "Average"
+L["TIER_UNLUCKY"] = "Unlucky"
+L["TIER_CURSED"] = "Cursed"
+L["TIER_WARMING"] = "Warming Up"
+
+-- UI & Commands
+L["UNLOCKED_MSG"] = "Edit Mode |cff00ff00UNLOCKED|r — drag panels to move, right-click for quick menu, |cffffd100/esfn lock|r when done."
+L["LOCKED_MSG"] = "Edit Mode |cffff4444LOCKED|r."
+L["SESSION_RESET_MSG"] = "Session statistics have been reset."
+L["CI_TOGGLED_MSG"] = "Confidence Intervals (%d%% CI) are now %s."
+L["TRACK_ADDED_MSG"] = "Now tracking drop odds for |cffffd100%s|r at |cff00ff00%.2f%%|r expected drop rate."
+L["TRACK_USAGE_MSG"] = "Usage: /esfn track <Item Name> <DropRatePercent>  (e.g. /esfn track Linen Cloth 35)"

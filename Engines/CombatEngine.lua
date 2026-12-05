@@ -1,0 +1,332 @@
+local _, ESFN = ...
+
+local CombatEngine = {}
+ESFN.CombatEngine = CombatEngine
+
+function CombatEngine:Init()
+    self.inCombat = false
+    self.combatStartedAt = 0
+    self.lastManaCastTime = 0
+    self.lastMana = ESFN.SafeNumber(UnitPower and UnitPower("player", 0), 0)
+    self.cachedMaxMana = ESFN.SafeNumber(UnitPowerMax and UnitPowerMax("player", 0), 0)
+    self.cachedMaxHP = ESFN.SafeNumber(UnitHealthMax and UnitHealthMax("player"), 100)
+    self.lastAttacker = "Unknown"
+    self.gcdEndTime = 0
+
+    -- Rolling windows (bucketed for CI calculation)
+    self.dpsWin = ESFN.RollingWindow.New(30, 5)
+    self.hpsWin = ESFN.RollingWindow.New(30, 5)
+    self.dtpsWin = ESFN.RollingWindow.New(30, 5)
+    self.apmWin = ESFN.RollingWindow.New(120, 15)
+    self.recentIncomingHits = {} -- last 20 hits taken for lethal burst risk
+    self.meterTotals = {}
+    self.pendingMeterSessions = {}
+    self.lastFightDPS = 0
+    self.lastFightHPS = 0
+    self.lastFightDTPS = 0
+    self.enemyClassByGUID = {} -- [guid] = classFile ("ROGUE", "MAGE", etc.)
+
+    local function cachePlayerUnitClass(unit)
+        if not UnitExists or not UnitExists(unit) then return end
+        if not UnitIsPlayer or not UnitIsPlayer(unit) then return end
+        local guid = UnitGUID and UnitGUID(unit)
+        if not guid or ESFN.IsSecret(guid) then return end
+        local _, classFile = UnitClass and UnitClass(unit)
+        if classFile and not ESFN.IsSecret(classFile) then
+            self.enemyClassByGUID[guid] = classFile
+        end
+    end
+    ESFN.EventBus:RegisterEvent("PLAYER_TARGET_CHANGED", function() cachePlayerUnitClass("target") end)
+    ESFN.EventBus:RegisterEvent("UPDATE_MOUSEOVER_UNIT", function() cachePlayerUnitClass("mouseover") end)
+    ESFN.EventBus:RegisterEvent("NAME_PLATE_UNIT_ADDED", function(unit) cachePlayerUnitClass(unit) end)
+
+    ESFN.EventBus:RegisterEvent("PLAYER_REGEN_DISABLED", function()
+        self.inCombat = true
+        self.combatStartedAt = GetTime and GetTime() or 0
+    end)
+
+    ESFN.EventBus:RegisterEvent("PLAYER_REGEN_ENABLED", function()
+        self.inCombat = false
+        self.lastFightDuration = math.max(1, (GetTime and GetTime() or 0) - (self.combatStartedAt or 0))
+        if C_Timer and C_Timer.After then
+            C_Timer.After(0.4, function() self:FlushPendingMeterSessions() end)
+            C_Timer.After(1.2, function() self:FlushPendingMeterSessions() end)
+        else
+            self:FlushPendingMeterSessions()
+        end
+    end)
+
+    -- Official WoW Forever 1.60.1 (12.0 engine) Blizzard Damage Meter API
+    ESFN.EventBus:RegisterEvent("DAMAGE_METER_COMBAT_SESSION_UPDATED", function(meterType, sessionID)
+        self:HandleMeterSessionUpdate(meterType, sessionID)
+    end)
+
+    ESFN.EventBus:RegisterEvent("DAMAGE_METER_RESET", function()
+        self.meterTotals = {}
+        self.pendingMeterSessions = {}
+    end)
+
+    -- Track every spell used by player + GCD uptime + APM
+    ESFN.EventBus:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED", function(unit, _, spellID)
+        if unit ~= "player" then return end
+        local spellName = ESFN.GetSpellName(spellID)
+        if not spellName or spellName == "" then return end
+
+        local ds = ESFN.DataStore
+        self._lastSpellName = spellName
+        ds:AddMapCount("spellsUsed", spellName, 1)
+        self:RecordAction()
+
+        -- Mark GCD active window (~1.5s standard classic GCD)
+        local now = GetTime and GetTime() or 0
+        self.gcdEndTime = math.max(self.gcdEndTime, now + 1.5)
+    end)
+
+    -- Safe WoW Forever 16001 combat telemetry via UNIT_COMBAT (no blocked CLEU!)
+    ESFN.EventBus:RegisterUnitEvent("UNIT_COMBAT", "player", "target", function(unitTarget, eventType, flagText, amount, schoolMask)
+        self:OnUnitCombat(unitTarget, eventType, flagText, amount, schoolMask)
+    end)
+
+    -- Track PvP kills & class kills (including Rogues!) safely via PARTY_KILL
+    ESFN.EventBus:RegisterEvent("PARTY_KILL", function(attackerGUID, targetGUID)
+        if ESFN.IsSecret(attackerGUID) or ESFN.IsSecret(targetGUID) then return end
+        if UnitGUID and attackerGUID == UnitGUID("player") then
+            local classFile = self.enemyClassByGUID[targetGUID]
+            local isPlayer = classFile ~= nil
+            if not isPlayer and UnitExists and UnitExists("target") and UnitIsPlayer and UnitIsPlayer("target") then
+                local tGuid = UnitGUID("target")
+                if not ESFN.IsSecret(tGuid) and tGuid == targetGUID then
+                    isPlayer = true
+                    classFile = select(2, UnitClass("target"))
+                end
+            end
+            if isPlayer then
+                ESFN.DataStore:AddScalar("pvpKills", 1)
+                if classFile and not ESFN.IsSecret(classFile) and classFile ~= "" then
+                    ESFN.DataStore:AddMapCount("pvpKillsByClass", classFile, 1)
+                    if classFile == "ROGUE" then
+                        ESFN.DataStore:RecordRogueKill()
+                    end
+                end
+            end
+        end
+    end)
+
+    -- Death & Nemesis tracking
+    ESFN.EventBus:RegisterEvent("PLAYER_DEAD", function()
+        local ds = ESFN.DataStore
+        ds:AddScalar("deaths", 1)
+        ds.session.killsSinceDeath = 0
+        ds.session.timeSinceDeath = 0
+        if self.lastAttacker and self.lastAttacker ~= "" then
+            ds:AddMapCount("killedBy", self.lastAttacker, 1)
+        end
+    end)
+
+    -- Mana delta tracking (spend vs regen + 5-Second Rule, secret-value safe)
+    ESFN.EventBus:RegisterEvent("UNIT_POWER_UPDATE", function(unit, powerType)
+        if unit ~= "player" or powerType ~= "MANA" then return end
+        local rawCur = UnitPower and UnitPower("player", 0)
+        if rawCur == nil or ESFN.IsSecret(rawCur) or type(rawCur) ~= "number" then
+            -- In combat on Forever 16001, mana may be secret; mark cast timestamp on spellcast instead
+            return
+        end
+        local prev = self.lastMana
+        self.lastMana = rawCur
+        if prev == nil or ESFN.IsSecret(prev) then return end
+        local delta = rawCur - prev
+        if delta < 0 then
+            ESFN.DataStore:AddScalar("manaSpent", -delta)
+            self.lastManaCastTime = GetTime and GetTime() or 0
+        elseif delta > 0 then
+            ESFN.DataStore:AddScalar("manaRegenObserved", delta)
+        end
+    end)
+
+    -- 0.25s combat/5SR/GCD/survival ticker
+    ESFN.EventBus:RegisterTicker(0.25, function(dt)
+        self:Tick(dt)
+    end, "CombatEngine")
+end
+
+function CombatEngine:ResetRolling()
+    self.dpsWin:Reset()
+    self.hpsWin:Reset()
+    self.dtpsWin:Reset()
+    self.apmWin:Reset()
+    self.recentIncomingHits = {}
+end
+
+function CombatEngine:RecordAction()
+    ESFN.DataStore:AddScalar("actionsCount", 1)
+    self.apmWin:Add(1)
+end
+
+function CombatEngine:Tick(dt)
+    local ds = ESFN.DataStore
+    if not (UnitIsDeadOrGhost and UnitIsDeadOrGhost("player")) then
+        ds:AddScalar("timeSinceDeath", dt)
+    end
+
+    local now = GetTime and GetTime() or 0
+    if self.inCombat then
+        ds:AddScalar("combatTime", dt)
+        if now <= (self.gcdEndTime or 0) then
+            ds:AddScalar("gcdActiveTime", dt)
+        end
+    end
+
+    -- 5-Second Rule tracking (for mana classes, secret-value safe)
+    local rawMaxMana = UnitPowerMax and UnitPowerMax("player", 0)
+    if rawMaxMana ~= nil and not ESFN.IsSecret(rawMaxMana) and type(rawMaxMana) == "number" then
+        self.cachedMaxMana = rawMaxMana
+    end
+    if (self.cachedMaxMana or 0) > 0 then
+        if (now - (self.lastManaCastTime or 0)) < 5.0 then
+            ds:AddScalar("timeIn5SR", dt)
+        else
+            ds:AddScalar("timeOut5SR", dt)
+        end
+    end
+
+    local rawMaxHP = UnitHealthMax and UnitHealthMax("player")
+    if rawMaxHP ~= nil and not ESFN.IsSecret(rawMaxHP) and type(rawMaxHP) == "number" and rawMaxHP > 0 then
+        self.cachedMaxHP = rawMaxHP
+    end
+end
+
+function CombatEngine:UpdateRecord(recKey, amount, spell, unitName)
+    if not amount or amount <= 0 then return end
+    for _, b in ipairs({ ESFN.DataStore.session, ESFN.DataStore.lifetime, ESFN.DataStore.account }) do
+        local rec = b.records and b.records[recKey]
+        if rec and amount > (rec.amount or 0) then
+            rec.amount = amount
+            rec.spell = spell or ""
+            rec.target = unitName or ""
+            rec.source = unitName or ""
+        end
+    end
+end
+
+function CombatEngine:OnUnitCombat(unitTarget, eventType, flagText, amount, schoolMask)
+    if ESFN.IsSecret(eventType) or ESFN.IsSecret(flagText) or ESFN.IsSecret(amount) then return end
+    amount = ESFN.SafeNumber(amount, 0)
+    local ds = ESFN.DataStore
+
+    if unitTarget == "target" and amount > 0 then
+        local targetName = ESFN.SafeString(UnitName and UnitName("target"), "Target")
+        local spellLabel = self._lastSpellName or "Attack"
+        if eventType == "WOUND" and (not UnitCanAttack or UnitCanAttack("player", "target")) then
+            ds:AddScalar("damageDealt", amount)
+            self.dpsWin:Add(amount)
+            self:UpdateRecord("biggestHit", amount, spellLabel, targetName)
+            if flagText == "CRITICAL" then
+                self:UpdateRecord("biggestCrit", amount, spellLabel, targetName)
+            end
+        elseif eventType == "HEAL" and UnitIsFriend and UnitIsFriend("player", "target") then
+            ds:AddScalar("healingDone", amount)
+            self.hpsWin:Add(amount)
+            self:UpdateRecord("biggestHeal", amount, spellLabel, targetName)
+        end
+    elseif unitTarget == "player" and amount > 0 then
+        if eventType == "WOUND" then
+            local attacker = ESFN.SafeString(UnitName and UnitName("target"), self.lastAttacker or "Enemy")
+            ds:AddScalar("damageTaken", amount)
+            self.dtpsWin:Add(amount)
+            self.lastAttacker = attacker
+            self:UpdateRecord("biggestTaken", amount, "Enemy Attack", attacker)
+            table.insert(self.recentIncomingHits, amount)
+            if #self.recentIncomingHits > 20 then table.remove(self.recentIncomingHits, 1) end
+        elseif eventType == "HEAL" then
+            local spellLabel = self._lastSpellName or "Heal"
+            ds:AddScalar("healingDone", amount)
+            self.hpsWin:Add(amount)
+            self:UpdateRecord("biggestHeal", amount, spellLabel, "Self")
+        end
+    end
+end
+
+function CombatEngine:ReadMeterSession(sessionID, meterType)
+    if not C_DamageMeter or not C_DamageMeter.GetCombatSessionFromID or not Enum or not Enum.DamageMeterType then
+        return true
+    end
+    local isDmg = (meterType == Enum.DamageMeterType.DamageDone)
+    local isHeal = (meterType == Enum.DamageMeterType.HealingDone)
+    local isTaken = (meterType == Enum.DamageMeterType.DamageTaken)
+    if not (isDmg or isHeal or isTaken) then return true end
+
+    local ok, session = pcall(C_DamageMeter.GetCombatSessionFromID, sessionID, meterType)
+    if not ok or type(session) ~= "table" or type(session.combatSources) ~= "table" then
+        return true
+    end
+
+    for _, source in ipairs(session.combatSources) do
+        if type(source) == "table" and source.isLocalPlayer == true then
+            local total = source.totalAmount
+            if ESFN.IsSecret(total) then return false end
+            total = tonumber(total) or 0
+            local totals = self.meterTotals[sessionID] or {}
+            self.meterTotals[sessionID] = totals
+            local delta = total - (totals[meterType] or 0)
+            if delta > 0 then
+                totals[meterType] = total
+                local ds = ESFN.DataStore
+                local dur = ESFN.SafeNumber(session.durationSeconds, self.lastFightDuration or 1)
+                if dur < 1 then dur = 1 end
+                local perSec = ESFN.SafeNumber(source.amountPerSecond, delta / dur)
+                if isDmg then
+                    ds:AddScalar("damageDealt", delta)
+                    self.dpsWin:Add(delta)
+                    self.lastFightDPS = perSec
+                elseif isHeal then
+                    ds:AddScalar("healingDone", delta)
+                    self.hpsWin:Add(delta)
+                    self.lastFightHPS = perSec
+                elseif isTaken then
+                    ds:AddScalar("damageTaken", delta)
+                    self.dtpsWin:Add(delta)
+                    self.lastFightDTPS = perSec
+                end
+            end
+            return true
+        end
+    end
+    return true
+end
+
+function CombatEngine:HandleMeterSessionUpdate(meterType, sessionID)
+    if ESFN.IsSecret(meterType) or ESFN.IsSecret(sessionID) or not sessionID or sessionID == 0 then
+        return
+    end
+    local inCombat = UnitAffectingCombat and UnitAffectingCombat("player")
+    if inCombat or not self:ReadMeterSession(sessionID, meterType) then
+        self.pendingMeterSessions[sessionID] = self.pendingMeterSessions[sessionID] or {}
+        self.pendingMeterSessions[sessionID][meterType] = true
+    end
+end
+
+function CombatEngine:FlushPendingMeterSessions()
+    if UnitAffectingCombat and UnitAffectingCombat("player") then return end
+    for sessionID, meterTypes in pairs(self.pendingMeterSessions) do
+        for meterType in pairs(meterTypes) do
+            if self:ReadMeterSession(sessionID, meterType) then
+                meterTypes[meterType] = nil
+            end
+        end
+        if next(meterTypes) == nil then
+            self.pendingMeterSessions[sessionID] = nil
+        end
+    end
+end
+
+function CombatEngine:GetLethalBurstRisk()
+    local rawMaxHP = UnitHealthMax and UnitHealthMax("player")
+    local maxHP = (rawMaxHP ~= nil and not ESFN.IsSecret(rawMaxHP) and type(rawMaxHP) == "number") and rawMaxHP or (self.cachedMaxHP or 1)
+    if maxHP <= 0 or #self.recentIncomingHits < 3 then return 0 end
+    local mean, std = ESFN.StatsMath.SampleMeanStd(self.recentIncomingHits)
+    -- Estimate 3-hit burst mean & std
+    local burstMean = mean * 3
+    local burstStd = math.max(1, std * math.sqrt(3))
+    local z = (maxHP - burstMean) / burstStd
+    return math.max(0, math.min(1, 1 - ESFN.StatsMath.NormalCDF(z)))
+end

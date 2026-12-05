@@ -1,0 +1,332 @@
+local _, ESFN = ...
+
+local LuckEngine = {}
+ESFN.LuckEngine = LuckEngine
+
+local LIVE_CRIT_WINDOW = 60  -- last 60 eligible hits for "How lucky I am" (Live)
+local LIVE_ROLL_WINDOW = 25  -- last 25 rolls for Live roll luck
+
+function LuckEngine:Init()
+    self.liveCrits = {} -- ring array of { hit=0|1, p=number }
+    self.liveRolls = {} -- ring array of { val=number, max=number }
+    self.cachedMeleeCrit = 5.0
+    self.cachedRangedCrit = 5.0
+    self.cachedSpellCrit = {}
+    self:RefreshCritCache()
+
+    ESFN.EventBus:RegisterEvent("PLAYER_REGEN_ENABLED", function() self:RefreshCritCache() end)
+    ESFN.EventBus:RegisterEvent("PLAYER_EQUIPMENT_CHANGED", function() self:RefreshCritCache() end)
+    ESFN.EventBus:RegisterEvent("UNIT_STATS", function(unit)
+        if unit == "player" then self:RefreshCritCache() end
+    end)
+
+    -- Safe WoW Forever 16001 combat feedback via UNIT_COMBAT (no blocked CLEU!)
+    -- Listen on target, player (for heal crits), and nameplates (for AoE/cleave/DoTs, deduped against target)
+    ESFN.EventBus:RegisterUnitEvent("UNIT_COMBAT", "target", "player", function(unitTarget, eventType, flagText, amount, schoolMask)
+        self:OnUnitCombat(unitTarget, eventType, flagText, amount, schoolMask)
+    end)
+
+    for i = 1, 40 do
+        local plateUnit = "nameplate" .. i
+        ESFN.EventBus:RegisterUnitEvent("UNIT_COMBAT", plateUnit, function(unitTarget, eventType, flagText, amount, schoolMask)
+            local okSame, isTarget = pcall(UnitIsUnit, plateUnit, "target")
+            if okSame and not ESFN.IsSecret(isTarget) and isTarget then
+                return -- already handled by "target" listener
+            end
+            self:OnUnitCombat(unitTarget, eventType, flagText, amount, schoolMask)
+        end)
+    end
+
+    -- /roll parser (enUS: "Player rolls 78 (1-100)", ptBR: "Player tira 78 (1-100)")
+    ESFN.EventBus:RegisterEvent("CHAT_MSG_SYSTEM", function(msg)
+        msg = ESFN.SafeString(msg, "")
+        if msg == "" then return end
+        local playerName = ESFN.SafeString(UnitName and UnitName("player"), "")
+        local roller, valStr, minStr, maxStr = msg:match("^(.+) rolls (%d+) %((%d+)%-(%d+)%)")
+        if not roller then
+            roller, valStr, minStr, maxStr = msg:match("^(.+) tira (%d+) %((%d+)%-(%d+)%)")
+        end
+        if roller and roller == playerName then
+            local val = tonumber(valStr)
+            local maxV = tonumber(maxStr) or 100
+            if val and maxV > 1 then
+                self:RecordRoll(val, maxV, false)
+            end
+        end
+    end)
+
+    -- Group Need/Greed loot rolls
+    ESFN.EventBus:RegisterEvent("CHAT_MSG_LOOT", function(msg)
+        msg = ESFN.SafeString(msg, "")
+        if msg == "" then return end
+        local playerName = UnitName and UnitName("player") or ""
+        -- "Need Roll - 87 for [Item] by PlayerName"
+        local rollVal, roller = msg:match("Roll %- (%d+) for .+ by ([^%s%.]+)")
+        if rollVal and roller == playerName then
+            self:RecordRoll(tonumber(rollVal), 100, true)
+        end
+        -- "You won: [Item]"
+        if msg:find("^You won:") then
+            local ds = ESFN.DataStore
+            ds:AddScalar("groupRollWins", 1)
+            ds.session.rollWinStreak = math.max(0, ds.session.rollWinStreak or 0) + 1
+        end
+    end)
+end
+
+function LuckEngine:ResetRolling()
+    self.liveCrits = {}
+    self.liveRolls = {}
+end
+
+function LuckEngine:RefreshCritCache()
+    if GetCritChance then
+        local c = GetCritChance()
+        if c ~= nil and not ESFN.IsSecret(c) and type(c) == "number" then
+            self.cachedMeleeCrit = c
+        end
+    end
+    if GetRangedCritChance then
+        local c = GetRangedCritChance()
+        if c ~= nil and not ESFN.IsSecret(c) and type(c) == "number" then
+            self.cachedRangedCrit = c
+        end
+    end
+    if GetSpellCritChance then
+        for idx = 2, 7 do
+            local c = GetSpellCritChance(idx)
+            if c ~= nil and not ESFN.IsSecret(c) and type(c) == "number" then
+                self.cachedSpellCrit[idx] = c
+            end
+        end
+    end
+end
+
+function LuckEngine:GetExpectedCritProb(isSpell, isRanged, spellSchool)
+    local pct = nil
+    if isSpell and GetSpellCritChance then
+        local schoolIdx = 2
+        if spellSchool == 4 then schoolIdx = 3
+        elseif spellSchool == 8 then schoolIdx = 4
+        elseif spellSchool == 16 then schoolIdx = 5
+        elseif spellSchool == 32 then schoolIdx = 6
+        elseif spellSchool == 64 then schoolIdx = 7
+        end
+        local live = GetSpellCritChance(schoolIdx)
+        if live ~= nil and not ESFN.IsSecret(live) and type(live) == "number" then
+            pct = live
+            self.cachedSpellCrit[schoolIdx] = live
+        else
+            pct = self.cachedSpellCrit[schoolIdx] or self.cachedSpellCrit[2] or 5.0
+        end
+    elseif isRanged and GetRangedCritChance then
+        local live = GetRangedCritChance()
+        if live ~= nil and not ESFN.IsSecret(live) and type(live) == "number" then
+            pct = live
+            self.cachedRangedCrit = live
+        else
+            pct = self.cachedRangedCrit or 5.0
+        end
+    elseif GetCritChance then
+        local live = GetCritChance()
+        if live ~= nil and not ESFN.IsSecret(live) and type(live) == "number" then
+            pct = live
+            self.cachedMeleeCrit = live
+        else
+            pct = self.cachedMeleeCrit or 5.0
+        end
+    end
+    pct = ESFN.SafeNumber(pct, 5.0)
+    local p = pct / 100
+    if p < 0.01 then p = 0.01 end
+    if p > 0.99 then p = 0.99 end
+    return p
+end
+
+function LuckEngine:OnUnitCombat(unitTarget, eventType, flagText, amount, schoolMask)
+    if ESFN.IsSecret(eventType) then return end
+
+    local plainFlag = (not ESFN.IsSecret(flagText) and type(flagText) == "string") and flagText or nil
+    local plainSchool = (not ESFN.IsSecret(schoolMask) and type(schoolMask) == "number") and schoolMask or 1
+
+    if ESFN.debugCrit then
+        ESFN:Print(string.format("UNIT_COMBAT unit=%s event=%s flag=%s school=%s",
+            tostring(unitTarget), tostring(eventType), tostring(plainFlag), tostring(plainSchool)))
+    end
+
+    local ds = ESFN.DataStore
+
+    -- Player healing crits
+    if unitTarget == "player" then
+        if eventType == "HEAL" then
+            local p = self:GetExpectedCritProb(true, false, plainSchool)
+            local isCrit = (plainFlag == "CRITICAL") and 1 or 0
+            self:RecordCritTrial(isCrit, p)
+        end
+        return
+    end
+
+    -- Enemy target / nameplate hits
+    local okFriend, isFriend = pcall(UnitIsFriend, "player", unitTarget)
+    if okFriend and not ESFN.IsSecret(isFriend) and isFriend then
+        return
+    end
+
+    if eventType == "WOUND" then
+        local isSpell = (plainSchool > 1)
+        local p = self:GetExpectedCritProb(isSpell, false, plainSchool)
+        local isCrit = (plainFlag == "CRITICAL") and 1 or 0
+        self:RecordCritTrial(isCrit, p)
+        ds:AddScalar("avoidAttempts", 1)
+    elseif eventType == "MISS" then
+        ds:AddScalar("avoidAttempts", 1)
+        ds:AddScalar("avoidMisses", 1)
+    elseif eventType == "DODGE" then
+        ds:AddScalar("avoidAttempts", 1)
+        ds:AddScalar("avoidDodges", 1)
+    elseif eventType == "PARRY" then
+        ds:AddScalar("avoidAttempts", 1)
+        ds:AddScalar("avoidParries", 1)
+    elseif eventType == "RESIST" then
+        ds:AddScalar("avoidAttempts", 1)
+        ds:AddScalar("avoidResists", 1)
+    end
+end
+
+function LuckEngine:RecordCritTrial(isCrit, p)
+    local ds = ESFN.DataStore
+    local var = p * (1 - p)
+    ds:AddScalar("critAttempts", 1)
+    if isCrit == 1 then ds:AddScalar("critHits", 1) end
+    ds:AddScalar("critExpectedSum", p)
+    ds:AddScalar("critVarianceSum", var)
+
+    -- Update streaks across session and lifetime
+    for _, b in ipairs({ ds.session, ds.lifetime }) do
+        local s = b.critCurrentStreak or 0
+        if isCrit == 1 then
+            s = (s > 0) and (s + 1) or 1
+            if s > (b.critBestStreak or 0) then b.critBestStreak = s end
+        else
+            s = (s < 0) and (s - 1) or -1
+            if (-s) > (b.critWorstDrought or 0) then b.critWorstDrought = -s end
+        end
+        b.critCurrentStreak = s
+    end
+
+    -- Push to live sliding window
+    table.insert(self.liveCrits, { hit = isCrit, p = p })
+    if #self.liveCrits > LIVE_CRIT_WINDOW then
+        table.remove(self.liveCrits, 1)
+    end
+end
+
+function LuckEngine:RecordRoll(val, maxV, isGroupRoll)
+    local ds = ESFN.DataStore
+    ds:AddScalar("rollCount", 1)
+    ds:AddScalar("rollSum", val)
+    ds:AddScalar("rollMaxSum", maxV)
+    ds.session.lastRoll = val
+    ds.lifetime.lastRoll = val
+
+    if isGroupRoll then
+        local groupSize = GetNumGroupMembers and math.max(1, GetNumGroupMembers()) or 1
+        ds:AddScalar("groupRolls", 1)
+        ds:AddScalar("groupRollExpectedWins", 1 / groupSize)
+    end
+
+    table.insert(self.liveRolls, { val = val, max = maxV })
+    if #self.liveRolls > LIVE_ROLL_WINDOW then
+        table.remove(self.liveRolls, 1)
+    end
+end
+
+function LuckEngine:TrackDropTarget(itemName, dropRate)
+    if not itemName or itemName == "" then return end
+    local ds = ESFN.DataStore
+    ds.session.dropTargets[itemName] = { rate = dropRate, kills = 0, drops = 0, dryKills = 0 }
+    if not ds.lifetime.dropTargets[itemName] then
+        ds.lifetime.dropTargets[itemName] = { rate = dropRate, kills = 0, drops = 0, dryKills = 0 }
+    else
+        ds.lifetime.dropTargets[itemName].rate = dropRate
+    end
+end
+
+function LuckEngine:OnMobKilled()
+    local ds = ESFN.DataStore
+    for _, bucket in ipairs({ ds.session, ds.lifetime }) do
+        if bucket.dropTargets then
+            for _, info in pairs(bucket.dropTargets) do
+                info.kills = (info.kills or 0) + 1
+                info.dryKills = (info.dryKills or 0) + 1
+            end
+        end
+    end
+end
+
+function LuckEngine:OnItemLooted(itemName, qty)
+    local ds = ESFN.DataStore
+    for _, bucket in ipairs({ ds.session, ds.lifetime }) do
+        local info = bucket.dropTargets and bucket.dropTargets[itemName]
+        if info then
+            info.drops = (info.drops or 0) + (qty or 1)
+            info.dryKills = 0
+        end
+    end
+end
+
+function LuckEngine:GetPrimaryDropTarget(timeframe)
+    local b = ESFN.DataStore:GetBucket(timeframe)
+    if not b or not b.dropTargets then return nil, nil end
+    local bestName, bestInfo = nil, nil
+    for name, info in pairs(b.dropTargets) do
+        if not bestInfo or (info.dryKills or 0) > (bestInfo.dryKills or 0) then
+            bestName, bestInfo = name, info
+        end
+    end
+    return bestName, bestInfo
+end
+
+-- Computes Composite Luck Index for timeframe ("live" | "session" | "alltime")
+function LuckEngine:GetCompositeLuck(timeframe)
+    local critZ, critPct, critReady = 0, 50, false
+    local rollZ, rollPct, rollReady = 0, 50, false
+
+    if timeframe == "live" or timeframe == "rolling5m" or timeframe == "rolling15m" then
+        local hits, expSum, varSum, n = 0, 0, 0, #self.liveCrits
+        for i = 1, n do
+            local e = self.liveCrits[i]
+            hits = hits + e.hit
+            expSum = expSum + e.p
+            varSum = varSum + e.p * (1 - e.p)
+        end
+        critZ, critPct, critReady = ESFN.LuckMath.PoissonBinomialZ(hits, expSum, varSum, n)
+
+        local rSum, rN = 0, #self.liveRolls
+        for i = 1, rN do rSum = rSum + self.liveRolls[i].val end
+        rollZ, rollPct, rollReady = ESFN.LuckMath.UniformRollZ(rSum, rN, 100)
+    else
+        local b = ESFN.DataStore:GetBucket(timeframe)
+        critZ, critPct, critReady = ESFN.LuckMath.PoissonBinomialZ(
+            b.critHits, b.critExpectedSum, b.critVarianceSum, b.critAttempts
+        )
+        local avgMax = (b.rollCount > 0) and (b.rollMaxSum / b.rollCount) or 100
+        rollZ, rollPct, rollReady = ESFN.LuckMath.UniformRollZ(b.rollSum, b.rollCount, avgMax)
+    end
+
+    local totalZ, totalPct, ready = ESFN.LuckMath.StoufferCombine({
+        { z = critZ, weight = 1.0, ready = critReady },
+        { z = rollZ, weight = 1.0, ready = rollReady },
+    })
+    local tier, r, g, bCol = ESFN.LuckMath.GetTier(totalZ, ready)
+
+    return {
+        z = totalZ,
+        pct = totalPct,
+        ready = ready,
+        tier = tier,
+        r = r, g = g, b = bCol,
+        critZ = critZ, critPct = critPct, critReady = critReady,
+        rollZ = rollZ, rollPct = rollPct, rollReady = rollReady,
+    }
+end
