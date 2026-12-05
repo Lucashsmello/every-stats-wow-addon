@@ -36,6 +36,175 @@ function OptionsFrame:Init()
     self.selectedPanelId = nil
     self.selectedCategory = ESFN.L["CAT_MOVEMENT"]
     self.frame = nil
+    self:RegisterBlizzardSettings()
+    self:CreateMinimapButton()
+end
+
+function OptionsFrame:RegisterBlizzardSettings()
+    if self.blizzPanel then return end
+    local panel = CreateFrame("Frame", "ESFN_BlizzardSettingsCanvas", UIParent)
+    panel:Hide()
+
+    local title = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    title:SetPoint("TOPLEFT", 16, -16)
+    title:SetText("|cff00d4ffEverything Stats For Nerds|r")
+
+    local sub = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    sub:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -8)
+    sub:SetText("Deeply customizable telemetry, statistical confidence intervals, Luck Z-scores, and multi-panel HUD.")
+
+    local dashBtn = makeBtn(panel, "Open Nerd Dashboard", 170, 26, function()
+        if ESFN.Dashboard then ESFN.Dashboard:Toggle() end
+    end)
+    dashBtn:SetPoint("TOPLEFT", sub, "BOTTOMLEFT", 0, -20)
+
+    local cfgBtn = makeBtn(panel, "Open HUD Customizer", 170, 26, function()
+        self:Toggle()
+    end)
+    cfgBtn:SetPoint("LEFT", dashBtn, "RIGHT", 12, 0)
+
+    local lockBtn = makeBtn(panel, "Toggle Edit Mode", 150, 26, function()
+        local pm = ESFN.ProfileManager
+        if pm then
+            pm:SetLocked(not pm:IsLocked())
+            ESFN:Print(pm:IsLocked() and ESFN.L["LOCKED_MSG"] or ESFN.L["UNLOCKED_MSG"])
+        end
+    end)
+    lockBtn:SetPoint("TOPLEFT", dashBtn, "BOTTOMLEFT", 0, -12)
+
+    local mmBtn = makeBtn(panel, "Minimap Button: ON", 170, 26, function(btn)
+        local db = ESFN.DataStore and ESFN.DataStore.globalDB
+        if not db then return end
+        db.minimap = db.minimap or { hide = false, angle = 220 }
+        db.minimap.hide = not db.minimap.hide
+        self:UpdateMinimapButton()
+        btn.fs:SetText("Minimap Button: " .. (db.minimap.hide and "|cffff4444OFF|r" or "|cff00ff00ON|r"))
+    end)
+    mmBtn:SetPoint("LEFT", lockBtn, "RIGHT", 12, 0)
+    panel:SetScript("OnShow", function()
+        local db = ESFN.DataStore and ESFN.DataStore.globalDB
+        local hidden = db and db.minimap and db.minimap.hide
+        mmBtn.fs:SetText("Minimap Button: " .. (hidden and "|cffff4444OFF|r" or "|cff00ff00ON|r"))
+    end)
+
+    local hint = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    hint:SetPoint("TOPLEFT", lockBtn, "BOTTOMLEFT", 0, -20)
+    hint:SetTextColor(0.7, 0.7, 0.7)
+    hint:SetText("Slash commands: /esfn stats  |  /esfn config  |  /esfn unlock  |  /esfn minimap  |  /esfn help")
+
+    if Settings and Settings.RegisterCanvasLayoutCategory and Settings.RegisterAddOnCategory then
+        local category = Settings.RegisterCanvasLayoutCategory(panel, "Everything Stats For Nerds")
+        Settings.RegisterAddOnCategory(category)
+        self.blizzCategory = category
+    elseif InterfaceOptions_AddCategory then
+        panel.name = "Everything Stats For Nerds"
+        InterfaceOptions_AddCategory(panel)
+    end
+    self.blizzPanel = panel
+end
+
+function OptionsFrame:UpdateMinimapButton()
+    local btn = self.minimapBtn
+    if not btn then return end
+    local db = ESFN.DataStore and ESFN.DataStore.globalDB
+    local cfg = db and db.minimap
+    if cfg and cfg.hide then
+        btn:Hide()
+        return
+    end
+    local angle = (cfg and cfg.angle) or 220
+    local rad = math.rad(angle)
+    local x = math.cos(rad) * 80
+    local y = math.sin(rad) * 80
+    btn:ClearAllPoints()
+    btn:SetPoint("CENTER", Minimap, "CENTER", x, y)
+    btn:Show()
+end
+
+function OptionsFrame:CreateMinimapButton()
+    if self.minimapBtn or not Minimap then return end
+    local db = ESFN.DataStore and ESFN.DataStore.globalDB
+    if db then
+        db.minimap = db.minimap or { hide = false, angle = 220 }
+    end
+
+    local btn = CreateFrame("Button", "ESFN_MinimapButton", Minimap)
+    btn:SetSize(31, 31)
+    btn:SetFrameStrata("MEDIUM")
+    btn:SetFrameLevel(8)
+    btn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    btn:RegisterForDrag("LeftButton")
+    btn:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
+
+    local bg = btn:CreateTexture(nil, "BACKGROUND")
+    bg:SetSize(20, 20)
+    bg:SetPoint("CENTER", 0, 1)
+    bg:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
+
+    local icon = btn:CreateTexture(nil, "ARTWORK")
+    icon:SetSize(18, 18)
+    icon:SetPoint("CENTER", 0, 1)
+    icon:SetTexture("Interface\\Icons\\INV_Misc_Spyglass_03")
+    icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+
+    local border = btn:CreateTexture(nil, "OVERLAY")
+    border:SetSize(53, 53)
+    border:SetPoint("TOPLEFT", 0, 0)
+    border:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
+
+    btn:SetScript("OnClick", function(_, mouseBtn)
+        if mouseBtn == "RightButton" then
+            self:Toggle()
+        elseif IsShiftKeyDown and IsShiftKeyDown() then
+            local pm = ESFN.ProfileManager
+            if pm then
+                pm:SetLocked(not pm:IsLocked())
+                ESFN:Print(pm:IsLocked() and ESFN.L["LOCKED_MSG"] or ESFN.L["UNLOCKED_MSG"])
+                self:Refresh()
+            end
+        else
+            if ESFN.Dashboard then ESFN.Dashboard:Toggle() end
+        end
+    end)
+
+    btn:SetScript("OnDragStart", function(b)
+        b:SetScript("OnUpdate", function()
+            local mx, my = GetCursorPosition()
+            local scale = Minimap:GetEffectiveScale() or 1
+            mx, my = mx / scale, my / scale
+            local cx, cy = Minimap:GetCenter()
+            if cx and cy then
+                local deg = math.deg(math.atan2(my - cy, mx - cx))
+                local gDb = ESFN.DataStore and ESFN.DataStore.globalDB
+                if gDb then
+                    gDb.minimap = gDb.minimap or { hide = false, angle = 220 }
+                    gDb.minimap.angle = deg
+                end
+                self:UpdateMinimapButton()
+            end
+        end)
+    end)
+    btn:SetScript("OnDragStop", function(b)
+        b:SetScript("OnUpdate", nil)
+    end)
+
+    btn:SetScript("OnEnter", function(b)
+        if not GameTooltip then return end
+        GameTooltip:SetOwner(b, "ANCHOR_LEFT")
+        GameTooltip:ClearLines()
+        GameTooltip:AddLine("|cff00d4ffEverything Stats For Nerds|r")
+        GameTooltip:AddLine("|cff00ff00Left-Click:|r Open Nerd Dashboard", 0.85, 0.85, 0.85)
+        GameTooltip:AddLine("|cff00ff00Right-Click:|r Open HUD Customizer", 0.85, 0.85, 0.85)
+        GameTooltip:AddLine("|cff00ff00Shift+Left-Click:|r Toggle HUD Edit Mode", 0.85, 0.85, 0.85)
+        GameTooltip:AddLine("|cff888888Drag to move around Minimap|r")
+        GameTooltip:Show()
+    end)
+    btn:SetScript("OnLeave", function()
+        if GameTooltip then GameTooltip:Hide() end
+    end)
+
+    self.minimapBtn = btn
+    self:UpdateMinimapButton()
 end
 
 function OptionsFrame:CreateFrame()

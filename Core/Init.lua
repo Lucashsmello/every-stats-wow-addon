@@ -223,6 +223,14 @@ function ESFN:HandleSlashCommand(raw)
         if self.SelfTest then
             self.SelfTest:RunAll()
         end
+    elseif cmd == "minimap" then
+        local db = self.DataStore and self.DataStore.globalDB
+        if db then
+            db.minimap = db.minimap or { hide = false, angle = 220 }
+            db.minimap.hide = not db.minimap.hide
+            if self.OptionsFrame then self.OptionsFrame:UpdateMinimapButton() end
+            self:Print("Minimap button: " .. (db.minimap.hide and "|cffff4444HIDDEN|r" or "|cff00ff00SHOWN|r"))
+        end
     elseif cmd == "debugcrit" then
         self.debugCrit = not self.debugCrit
         self:Print("Crit debug logging: " .. (self.debugCrit and "|cff00ff00ON|r" or "|cffff4444OFF|r"))

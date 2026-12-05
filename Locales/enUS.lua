@@ -34,7 +34,7 @@ L["TIER_CURSED"] = "Cursed"
 L["TIER_WARMING"] = "Warming Up"
 
 -- UI & Commands
-L["UNLOCKED_MSG"] = "Edit Mode |cff00ff00UNLOCKED|r — drag panels to move, right-click for quick menu, |cffffd100/esfn lock|r when done."
+L["UNLOCKED_MSG"] = "Edit Mode |cff00ff00UNLOCKED|r — drag panels to move, right-click a panel to configure it, |cffffd100/esfn lock|r when done."
 L["LOCKED_MSG"] = "Edit Mode |cffff4444LOCKED|r."
 L["SESSION_RESET_MSG"] = "Session statistics have been reset."
 L["CI_TOGGLED_MSG"] = "Confidence Intervals (%d%% CI) are now %s."

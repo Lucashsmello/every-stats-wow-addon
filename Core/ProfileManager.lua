@@ -64,7 +64,7 @@ function ProfileManager.CreateDefaultProfile()
                 enabled = true,
                 layout = "VERTICAL",
                 gridCols = 2,
-                anchor = { point = "TOPRIGHT", relativeTo = "UIParent", relativePoint = "TOPRIGHT", x = -16, y = -220 },
+                anchor = { point = "BOTTOMRIGHT", relativeTo = "UIParent", relativePoint = "BOTTOMRIGHT", x = -16, y = 140 },
                 style = {
                     font = "Friz Quadrata",
                     fontSize = 11,
