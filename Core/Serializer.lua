@@ -77,23 +77,34 @@ end
 --   number: "N<num>;"
 --   string: "S<len>:<raw>"
 --   table: "B<k><v>...E"
-local function encodeValue(val, out)
+local function isSerializableValue(v)
+    local t = type(v)
+    return t == "nil" or t == "boolean" or t == "number" or t == "string" or t == "table"
+end
+
+local function encodeValue(val, out, seen)
     local t = type(val)
     if t == "nil" then
         out[#out + 1] = "Z;"
     elseif t == "boolean" then
         out[#out + 1] = val and "T;" or "F;"
     elseif t == "number" then
-        if val ~= val then val = 0 end
+        if val ~= val or val == math.huge or val == -math.huge then val = 0 end
         out[#out + 1] = "N" .. tostring(val) .. ";"
     elseif t == "string" then
         out[#out + 1] = "S" .. tostring(#val) .. ":" .. val
     elseif t == "table" then
+        seen = seen or {}
+        if seen[val] then
+            out[#out + 1] = "Z;"
+            return
+        end
+        seen[val] = true
         out[#out + 1] = "B"
         local keys = {}
-        for k in pairs(val) do
+        for k, v in pairs(val) do
             local kt = type(k)
-            if kt == "string" or kt == "number" then
+            if (kt == "string" or kt == "number") and isSerializableValue(v) then
                 keys[#keys + 1] = k
             end
         end
@@ -104,10 +115,11 @@ local function encodeValue(val, out)
         end)
         for i = 1, #keys do
             local k = keys[i]
-            encodeValue(k, out)
-            encodeValue(val[k], out)
+            encodeValue(k, out, seen)
+            encodeValue(val[k], out, seen)
         end
         out[#out + 1] = "E"
+        seen[val] = nil
     end
 end
 
@@ -129,7 +141,9 @@ local function decodeValue(str, pos)
         local colon = string.find(str, ":", pos + 1, true)
         if not colon then return nil, nil, "Malformed string" end
         local len = tonumber(string.sub(str, pos + 1, colon - 1))
-        if not len then return nil, nil, "Invalid string length" end
+        if not len or len < 0 or len ~= math.floor(len) or (colon + len) > #str then
+            return nil, nil, "Invalid string length"
+        end
         local s = string.sub(str, colon + 1, colon + len)
         return s, colon + len + 1
     elseif tag == "B" then

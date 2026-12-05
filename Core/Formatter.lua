@@ -6,8 +6,9 @@ ESFN.Formatter = Formatter
 
 function Formatter.ShortNumber(n, decimals)
     if not n or n ~= n then return "0" end
-    local absN = math.abs(n)
     local sign = n < 0 and "-" or ""
+    local absN = math.abs(n)
+    if absN == math.huge then return sign .. "inf" end
     decimals = decimals or 1
     local fmt = "%." .. decimals .. "f"
     if absN >= 1e9 then
@@ -50,6 +51,7 @@ end
 function Formatter.Gold(copper, compact)
     if not copper or copper ~= copper then return "0c" end
     local sign = copper < 0 and "-" or ""
+    if math.abs(copper) == math.huge then return sign .. "inf g" end
     local absC = math.floor(math.abs(copper) + 0.5)
     local g = math.floor(absC / 10000)
     local s = math.floor((absC % 10000) / 100)

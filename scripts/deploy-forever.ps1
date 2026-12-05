@@ -14,11 +14,16 @@ if (-not (Test-Path $WowForeverAddOns)) {
 
 if (Test-Path $Target) {
     $item = Get-Item $Target -Force
-    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
-        Write-Host "Existing junction found at $Target — keeping it in place." -ForegroundColor Green
-        exit 0
+    if ((-not $CopyMode) -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        $existingTarget = ($item.Target | Select-Object -First 1)
+        if ($existingTarget -eq $RepoRoot) {
+            Write-Host "Existing junction found at $Target -> $RepoRoot — keeping it in place." -ForegroundColor Green
+            exit 0
+        }
+        Write-Host "Removing junction pointing elsewhere ($existingTarget)..." -ForegroundColor Yellow
+        Remove-Item -Path $Target -Force
     } else {
-        Write-Host "Removing existing folder at $Target..." -ForegroundColor Yellow
+        Write-Host "Removing existing folder/junction at $Target..." -ForegroundColor Yellow
         Remove-Item -Path $Target -Recurse -Force
     }
 }
@@ -26,12 +31,10 @@ if (Test-Path $Target) {
 if ($CopyMode) {
     Write-Host "Copying addon files to $Target..." -ForegroundColor Cyan
     New-Item -ItemType Directory -Path $Target -Force | Out-Null
-    $exclude = @(".git", "scripts", "Tests")
+    $exclude = @(".git", "scripts", ".agents")
     Get-ChildItem -Path $RepoRoot | Where-Object { $exclude -notcontains $_.Name } | ForEach-Object {
         Copy-Item -Path $_.FullName -Destination $Target -Recurse -Force
     }
-    # Include Tests\SelfTest.lua since it's referenced in the .toc
-    Copy-Item -Path (Join-Path $RepoRoot "Tests") -Destination $Target -Recurse -Force
     Write-Host "Copied successfully! Use /reload in WoW Forever." -ForegroundColor Green
 } else {
     Write-Host "Creating directory junction: $Target -> $RepoRoot" -ForegroundColor Cyan

@@ -248,6 +248,13 @@ function ProfileManager:DeleteProfile(name)
     local db = ESFN.DataStore.globalDB
     if name == "Default" or not db.profiles[name] then return false end
     db.profiles[name] = nil
+    if db.charProfileMap then
+        for charKey, mapped in pairs(db.charProfileMap) do
+            if mapped == name then
+                db.charProfileMap[charKey] = "Default"
+            end
+        end
+    end
     if self.activeProfileName == name then
         self:SwitchProfile("Default")
     end
@@ -328,7 +335,13 @@ function ProfileManager:ResolveMetricShowCI(metricSlot)
 end
 
 function ProfileManager:AddPanel(name, layout)
-    local id = "panel_" .. tostring(time and time() or math.random(1000, 9999)) .. "_" .. tostring(math.random(100, 999))
+    local base = "panel_" .. tostring(time and time() or math.random(1000, 9999)) .. "_" .. tostring(math.random(100, 999))
+    local id = base
+    local suffix = 1
+    while self.profile.panels[id] do
+        suffix = suffix + 1
+        id = base .. "_" .. tostring(suffix)
+    end
     local isFloating = (layout == "FLOATING")
     self.profile.panels[id] = {
         name = name or ("Custom Panel " .. tostring(math.random(1, 99))),
@@ -370,14 +383,54 @@ function ProfileManager:ExportActiveProfile()
     return ESFN.Serializer.Export(self.profile)
 end
 
+local function sanitizeProfile(tbl)
+    if tbl.locked == nil then tbl.locked = true end
+    if tbl.snapToGrid == nil then tbl.snapToGrid = true end
+    tbl.gridSize = tbl.gridSize or 8
+    if tbl.showCI == nil then tbl.showCI = true end
+    tbl.ciLevel = (tbl.ciLevel == 90 or tbl.ciLevel == 95 or tbl.ciLevel == 99) and tbl.ciLevel or 95
+    if type(tbl.bootstrap) ~= "table" then
+        tbl.bootstrap = { enabled = false, preset = "MEDIUM", resamples = 400, cacheTTL = 1.5 }
+    end
+    for _, p in pairs(tbl.panels) do
+        if type(p) == "table" then
+            if p.enabled == nil then p.enabled = true end
+            p.layout = p.layout or "HORIZONTAL"
+            p.gridCols = p.gridCols or 2
+            if type(p.anchor) ~= "table" then
+                p.anchor = { point = "CENTER", relativeTo = "UIParent", relativePoint = "CENTER", x = 0, y = 0 }
+            end
+            if type(p.style) ~= "table" then p.style = {} end
+            p.style.font = p.style.font or "Friz Quadrata"
+            p.style.fontSize = p.style.fontSize or 12
+            p.style.fontFlags = p.style.fontFlags or "OUTLINE"
+            p.style.padding = p.style.padding or 6
+            p.style.spacing = p.style.spacing or 10
+            p.style.scale = p.style.scale or 1.0
+            p.style.strata = p.style.strata or "MEDIUM"
+            if type(p.visibility) ~= "table" then
+                p.visibility = { mode = "ALWAYS", fadeAlpha = 0.25 }
+            end
+            if type(p.metrics) ~= "table" then p.metrics = {} end
+        end
+    end
+end
+
 function ProfileManager:ImportProfile(encoded, targetName)
     local tbl, err = ESFN.Serializer.Import(encoded)
     if not tbl then return false, err end
     if type(tbl.panels) ~= "table" then
         return false, "Imported data does not contain valid panels"
     end
+    sanitizeProfile(tbl)
     local db = ESFN.DataStore.globalDB
-    local name = (targetName and targetName ~= "") and targetName or ("Imported_" .. tostring(time and time() or 1))
+    local baseName = (targetName and targetName ~= "") and targetName or ("Imported_" .. tostring(time and time() or 1))
+    local name = baseName
+    local idx = 1
+    while db.profiles[name] do
+        idx = idx + 1
+        name = baseName .. "_" .. tostring(idx)
+    end
     db.profiles[name] = tbl
     self:SwitchProfile(name)
     return true, name
