@@ -397,42 +397,12 @@ function OptionsFrame:CreateFrame()
     f.layoutBtn:SetPoint("LEFT", f.enableBtn, "RIGHT", 4, 0)
 
     f.renamePanelBtn = makeBtn(f.panelControls, "Rename", 56, 20, function()
-        local p = self:GetSelectedPanel()
-        if not p then return end
-        self:ShowConfirmModal({
-            title = "Rename Panel",
-            body = "Enter a new display name for this panel:",
-            confirmText = "Rename",
-            hasInput = true,
-            defaultInput = p.name or "",
-            onConfirm = function(newName)
-                local trimmed = newName and newName:match("^%s*(.-)%s*$") or ""
-                if trimmed ~= "" then
-                    p.name = trimmed
-                    ESFN.ProfileManager:NotifyChange()
-                    self:Refresh()
-                end
-            end,
-        })
+        self:PromptRenamePanel(self.selectedPanelId)
     end)
     f.renamePanelBtn:SetPoint("LEFT", f.layoutBtn, "RIGHT", 4, 0)
 
     f.delPanelBtn = makeBtn(f.panelControls, "Delete", 54, 20, function()
-        local p = self:GetSelectedPanel()
-        local pId = self.selectedPanelId
-        if not p or not pId then return end
-        local pName = p.name or pId
-        self:ShowConfirmModal({
-            title = "Delete Panel: |cffff6666" .. tostring(pName) .. "|r",
-            body = "Remove this panel and all of its placed metrics from profile |cffffd100" .. tostring(ESFN.ProfileManager.activeProfileName) .. "|r?",
-            confirmText = "Delete Panel",
-            isDestructive = true,
-            onConfirm = function()
-                ESFN.ProfileManager:DeletePanel(pId)
-                self.selectedPanelId = nil
-                self:Refresh()
-            end,
-        })
+        self:PromptDeletePanel(self.selectedPanelId)
     end)
     f.delPanelBtn:SetPoint("LEFT", f.renamePanelBtn, "RIGHT", 4, 0)
 
@@ -733,6 +703,7 @@ function OptionsFrame:CreateFrame()
         if f.presetModal then f.presetModal:Hide() end
         if f.confirmModal then f.confirmModal:Hide() end
         if f.profileMenu then f.profileMenu:Hide() end
+        self:HidePanelContextMenu()
     end)
 
     f:Hide()
@@ -816,12 +787,14 @@ function OptionsFrame:ShowPresetConfirmModal(presetName)
     modal.box.title:SetText(string.format(ESFN.L["PRESET_MODAL_TITLE"], tostring(presetName)))
     modal.box.body:SetText(string.format(ESFN.L["PRESET_MODAL_BODY"], tostring(activeName)))
     if f.profileMenu then f.profileMenu:Hide() end
+    self:HidePanelContextMenu()
     modal:Show()
 end
 
 function OptionsFrame:ShowConfirmModal(opts)
     local f = self:CreateFrame()
     if f.profileMenu then f.profileMenu:Hide() end
+    self:HidePanelContextMenu()
     if not f.confirmModal then
         local overlay = ESFN.CreateBackdropFrame("Frame", nil, f)
         overlay:SetAllPoints(f)
@@ -921,8 +894,185 @@ function OptionsFrame:ShowConfirmModal(opts)
     modal:Show()
 end
 
+function OptionsFrame:PromptRenamePanel(panelId)
+    local profile = ESFN.ProfileManager and ESFN.ProfileManager:GetProfile()
+    local p = panelId and profile and profile.panels and profile.panels[panelId]
+    if not p then return end
+    self:ShowConfirmModal({
+        title = "Rename Panel",
+        body = "Enter a new display name for this panel:",
+        confirmText = "Rename",
+        hasInput = true,
+        defaultInput = p.name or "",
+        onConfirm = function(newName)
+            local ok, res = ESFN.ProfileManager:RenamePanel(panelId, newName)
+            if ok then
+                ESFN:Print("Renamed panel to: |cff00ff00" .. tostring(res) .. "|r")
+                self:Refresh()
+            else
+                ESFN:Print("|cffff4444Rename failed:|r " .. tostring(res))
+            end
+        end,
+    })
+end
+
+function OptionsFrame:PromptDeletePanel(panelId)
+    local profile = ESFN.ProfileManager and ESFN.ProfileManager:GetProfile()
+    local p = panelId and profile and profile.panels and profile.panels[panelId]
+    if not p then return end
+    local pName = p.name or panelId
+    self:ShowConfirmModal({
+        title = "Delete Panel: |cffff6666" .. tostring(pName) .. "|r",
+        body = "Remove this panel and all of its placed metrics from profile |cffffd100" .. tostring(ESFN.ProfileManager.activeProfileName) .. "|r?",
+        confirmText = "Delete Panel",
+        isDestructive = true,
+        onConfirm = function()
+            ESFN.ProfileManager:DeletePanel(panelId)
+            if self.selectedPanelId == panelId then
+                self.selectedPanelId = nil
+            end
+            self:Refresh()
+        end,
+    })
+end
+
+function OptionsFrame:IsPanelsEditOpen()
+    return self.frame ~= nil and self.frame:IsShown() and self.activeTab == "panels"
+end
+
+function OptionsFrame:HidePanelContextMenu()
+    local f = self.frame
+    if not f then return end
+    if f.panelContextOverlay then f.panelContextOverlay:Hide() end
+    if f.panelContextMenu then f.panelContextMenu:Hide() end
+end
+
+function OptionsFrame:ShowPanelContextMenu(panelId, anchorBtn)
+    local f = self:CreateFrame()
+    if self.activeTab ~= "panels" or not f:IsShown() then return end
+    local profile = ESFN.ProfileManager and ESFN.ProfileManager:GetProfile()
+    local p = panelId and profile and profile.panels and profile.panels[panelId]
+    if not p then return end
+
+    if f.profileMenu then f.profileMenu:Hide() end
+
+    if not f.panelContextOverlay then
+        local overlay = CreateFrame("Button", nil, f)
+        overlay:SetAllPoints(f)
+        overlay:SetFrameLevel(f:GetFrameLevel() + 17)
+        overlay:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+        overlay:SetScript("OnClick", function()
+            self:HidePanelContextMenu()
+        end)
+        overlay:Hide()
+        f.panelContextOverlay = overlay
+    end
+
+    if not f.panelContextMenu then
+        local m = ESFN.CreateBackdropFrame("Frame", nil, f)
+        m:SetSize(164, 146)
+        m:SetFrameLevel(f:GetFrameLevel() + 18)
+        m:SetClampedToScreen(true)
+        m:EnableMouse(true)
+        if m.SetBackdrop then
+            m:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
+            m:SetBackdropColor(0.07, 0.08, 0.12, 0.98)
+            m:SetBackdropBorderColor(0.18, 0.55, 0.78, 0.95)
+        end
+
+        m.title = m:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        m.title:SetPoint("TOPLEFT", 8, -8)
+        m.title:SetPoint("TOPRIGHT", -8, -8)
+        m.title:SetJustifyH("LEFT")
+        if m.title.SetWordWrap then m.title:SetWordWrap(false) end
+        m.title:SetTextColor(0, 0.85, 1, 1)
+
+        m.renameBtn = makeBtn(m, "Rename Panel", 148, 20, function()
+            local targetId = m._panelId
+            self:HidePanelContextMenu()
+            self:PromptRenamePanel(targetId)
+        end)
+        m.renameBtn:SetPoint("TOPLEFT", 8, -26)
+
+        m.toggleBtn = makeBtn(m, "Disable Panel", 148, 20, function()
+            local targetId = m._panelId
+            self:HidePanelContextMenu()
+            local prof = ESFN.ProfileManager:GetProfile()
+            local cfg = targetId and prof and prof.panels and prof.panels[targetId]
+            if cfg then
+                cfg.enabled = not cfg.enabled
+                ESFN.ProfileManager:NotifyChange()
+                self:Refresh()
+            end
+        end)
+        m.toggleBtn:SetPoint("TOPLEFT", 8, -49)
+
+        m.dupBtn = makeBtn(m, "Duplicate Panel", 148, 20, function()
+            local targetId = m._panelId
+            self:HidePanelContextMenu()
+            local newId = ESFN.ProfileManager:DuplicatePanel(targetId)
+            if newId then
+                self.selectedPanelId = newId
+                local prof = ESFN.ProfileManager:GetProfile()
+                local newCfg = prof and prof.panels and prof.panels[newId]
+                ESFN:Print("Duplicated panel: |cff00ff00" .. tostring(newCfg and newCfg.name or newId) .. "|r")
+                self:Refresh()
+            end
+        end)
+        m.dupBtn:SetPoint("TOPLEFT", 8, -72)
+
+        m.resetPosBtn = makeBtn(m, "Reset Position", 148, 20, function()
+            local targetId = m._panelId
+            self:HidePanelContextMenu()
+            if ESFN.ProfileManager:ResetPanelPosition(targetId) then
+                ESFN:Print("Reset position for panel: |cffffd100" .. tostring(m._panelName or targetId) .. "|r")
+                self:Refresh()
+            end
+        end)
+        m.resetPosBtn:SetPoint("TOPLEFT", 8, -95)
+
+        m.deleteBtn = makeBtn(m, "Delete Panel", 148, 20, function()
+            local targetId = m._panelId
+            self:HidePanelContextMenu()
+            self:PromptDeletePanel(targetId)
+        end)
+        m.deleteBtn:SetPoint("TOPLEFT", 8, -118)
+        if m.deleteBtn.SetBackdropBorderColor then
+            m.deleteBtn:SetBackdropBorderColor(0.85, 0.3, 0.25, 0.95)
+        end
+
+        m:Hide()
+        f.panelContextMenu = m
+    end
+
+    local m = f.panelContextMenu
+    m._panelId = panelId
+    m._panelName = p.name or panelId
+    m.title:SetText(m._panelName)
+    m.toggleBtn.fs:SetText(p.enabled and "Disable Panel" or "Enable Panel")
+
+    m:ClearAllPoints()
+    if not anchorBtn and f.panelRowBtns then
+        for _, rowBtn in ipairs(f.panelRowBtns) do
+            if rowBtn:IsShown() and rowBtn._panelId == panelId then
+                anchorBtn = rowBtn
+                break
+            end
+        end
+    end
+    if anchorBtn then
+        m:SetPoint("TOPLEFT", anchorBtn, "BOTTOMLEFT", 8, -2)
+    else
+        m:SetPoint("CENTER", f, "CENTER", 0, 0)
+    end
+
+    f.panelContextOverlay:Show()
+    m:Show()
+end
+
 function OptionsFrame:ToggleProfileMenu()
     local f = self:CreateFrame()
+    self:HidePanelContextMenu()
     if f.profileMenu and f.profileMenu:IsShown() then
         f.profileMenu:Hide()
         return
@@ -1110,6 +1260,7 @@ function OptionsFrame:Refresh()
         if isEngine then f.tabEngineBtn:SetBackdropBorderColor(0, 0.85, 1, 1) else f.tabEngineBtn:SetBackdropBorderColor(0.28, 0.35, 0.45, 0.9) end
     end
     if isEngine and f.profileMenu then f.profileMenu:Hide() end
+    if isEngine then self:HidePanelContextMenu() end
 
     f.lockBtn.fs:SetText(pm:IsLocked() and "Unlock HUD (Edit Mode)" or "Lock HUD")
     f.ciToggleBtn.fs:SetText("Global CI: " .. (pm:GetShowCI() and "ON" or "OFF"))
@@ -1184,13 +1335,33 @@ function OptionsFrame:Refresh()
         if not b then
             b = makeBtn(f.panelListContainer, "", 158, 22, nil)
             b:SetPoint("TOPLEFT", 0, -(i - 1) * 25)
-            b:SetScript("OnClick", function(btn)
+            b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+            b:SetScript("OnClick", function(btn, mouseBtn)
                 self.selectedPanelId = btn._panelId
-                self:Refresh()
+                if mouseBtn == "RightButton" then
+                    self:Refresh()
+                    self:ShowPanelContextMenu(btn._panelId, btn)
+                else
+                    self:HidePanelContextMenu()
+                    self:Refresh()
+                end
+            end)
+            b:HookScript("OnEnter", function(btn)
+                if not GameTooltip then return end
+                GameTooltip:SetOwner(btn, "ANCHOR_RIGHT")
+                GameTooltip:ClearLines()
+                GameTooltip:AddLine(btn._panelName or btn._panelId or "Panel", 0, 0.85, 1)
+                GameTooltip:AddLine("Left-Click: Select panel", 0.85, 0.85, 0.85)
+                GameTooltip:AddLine("Right-Click: Panel actions menu", 0.2, 1, 0.4)
+                GameTooltip:Show()
+            end)
+            b:HookScript("OnLeave", function()
+                if GameTooltip then GameTooltip:Hide() end
             end)
             f.panelRowBtns[i] = b
         end
         b._panelId = id
+        b._panelName = cfg.name or id
         b.fs:SetText((cfg.enabled and "|cff00ff00[ON]|r " or "|cff666666[OFF]|r ") .. (cfg.name or id))
         if b.SetBackdropBorderColor then
             b:SetBackdropBorderColor(id == self.selectedPanelId and 0 or 0.28, id == self.selectedPanelId and 0.85 or 0.35, id == self.selectedPanelId and 1 or 0.45, 1)
@@ -1201,6 +1372,18 @@ function OptionsFrame:Refresh()
     -- Selected Panel Controls & Slots
     for _, row in ipairs(f.slotRows) do row:Hide() end
     local placedIds = {}
+    local hasPanel = (selPanel ~= nil)
+    for _, ctrlBtn in ipairs({ f.renamePanelBtn, f.delPanelBtn }) do
+        if ctrlBtn then
+            if hasPanel then
+                if ctrlBtn.Enable then ctrlBtn:Enable() end
+                ctrlBtn:SetAlpha(1.0)
+            else
+                if ctrlBtn.Disable then ctrlBtn:Disable() end
+                ctrlBtn:SetAlpha(0.35)
+            end
+        end
+    end
     if selPanel then
         f.enableBtn.fs:SetText(selPanel.enabled and "Enabled" or "Disabled")
         f.layoutBtn.fs:SetText(selPanel.layout or "HORIZONTAL")

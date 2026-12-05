@@ -466,6 +466,54 @@ function ProfileManager:DeletePanel(panelId)
     return false
 end
 
+function ProfileManager:RenamePanel(panelId, newName)
+    local panels = self.profile and self.profile.panels
+    local panel = panelId and panels and panels[panelId]
+    if not panel then
+        return false, "Panel not found"
+    end
+    local trimmed = type(newName) == "string" and newName:match("^%s*(.-)%s*$") or ""
+    if trimmed == "" then
+        return false, "Panel name cannot be empty"
+    end
+    if trimmed == panel.name then
+        return true, trimmed
+    end
+    panel.name = trimmed
+    self:NotifyChange()
+    return true, trimmed
+end
+
+function ProfileManager:DuplicatePanel(panelId)
+    local panels = self.profile and self.profile.panels
+    local src = panelId and panels and panels[panelId]
+    if not src then return nil end
+    local base = "panel_" .. tostring(time and time() or math.random(1000, 9999)) .. "_" .. tostring(math.random(100, 999))
+    local id = base
+    local suffix = 1
+    while panels[id] do
+        suffix = suffix + 1
+        id = base .. "_" .. tostring(suffix)
+    end
+    local copy = deepCopy(src)
+    copy.name = (src.name or panelId) .. " (Copy)"
+    copy.anchor = copy.anchor or { point = "CENTER", relativeTo = "UIParent", relativePoint = "CENTER", x = 0, y = 0 }
+    copy.anchor.x = (copy.anchor.x or 0) + 20
+    copy.anchor.y = (copy.anchor.y or 0) - 20
+    panels[id] = copy
+    self:NotifyChange()
+    return id
+end
+
+function ProfileManager:ResetPanelPosition(panelId)
+    local panels = self.profile and self.profile.panels
+    local panel = panelId and panels and panels[panelId]
+    if not panel then return false end
+    panel.anchor = { point = "CENTER", relativeTo = "UIParent", relativePoint = "CENTER", x = 0, y = 0 }
+    self:NotifyChange()
+    return true
+end
+
 function ProfileManager:ExportActiveProfile()
     return ESFN.Serializer.Export(self.profile)
 end

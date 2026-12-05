@@ -75,6 +75,16 @@ function PanelManager:CreateOrUpdatePanel(panelId, cfg)
             end
         end)
 
+        f:SetScript("OnMouseUp", function(selfFrame, mouseBtn)
+            if mouseBtn == "RightButton" and ESFN.OptionsFrame then
+                local wasPanelsOpen = ESFN.OptionsFrame:IsPanelsEditOpen()
+                ESFN.OptionsFrame:OpenToPanel(selfFrame.panelId)
+                if wasPanelsOpen then
+                    ESFN.OptionsFrame:ShowPanelContextMenu(selfFrame.panelId)
+                end
+            end
+        end)
+
         -- Edit mode header badge
         f.editLabel = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
         f.editLabel:SetPoint("BOTTOMLEFT", f, "TOPLEFT", 2, 2)
@@ -158,7 +168,11 @@ function PanelManager:CreateOrUpdatePanel(panelId, cfg)
                 btn:SetScript("OnClick", function(selfBtn, mouseBtn)
                     if mouseBtn == "RightButton" then
                         if ESFN.OptionsFrame then
+                            local wasPanelsOpen = ESFN.OptionsFrame:IsPanelsEditOpen()
                             ESFN.OptionsFrame:OpenToPanel(selfBtn.panelId)
+                            if wasPanelsOpen then
+                                ESFN.OptionsFrame:ShowPanelContextMenu(selfBtn.panelId)
+                            end
                         end
                     else
                         if ESFN.Dashboard then
