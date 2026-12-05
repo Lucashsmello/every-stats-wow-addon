@@ -33,10 +33,10 @@ function LevelingEconomyEngine:Init()
     -- Cache creature types when targeting or mouseovering mobs
     local function cacheUnitType(unit)
         if not UnitExists or not UnitExists(unit) then return end
-        if UnitIsPlayer and UnitIsPlayer(unit) then return end
-        local name = UnitName and UnitName(unit)
-        local ctype = UnitCreatureType and UnitCreatureType(unit)
-        if name and ctype and ctype ~= "" then
+        if UnitIsPlayer and ESFN.SafeBool(UnitIsPlayer(unit), false) then return end
+        local name = UnitName and ESFN.SafeString(UnitName(unit), nil)
+        local ctype = UnitCreatureType and ESFN.SafeString(UnitCreatureType(unit), nil)
+        if name and name ~= "" and ctype and ctype ~= "" then
             self.recentTargetTypes[name] = ctype
         end
     end
@@ -133,8 +133,9 @@ function LevelingEconomyEngine:Init()
     end)
 
     ESFN.EventBus:RegisterEvent("PLAYER_MONEY", function()
-        local cur = GetMoney and GetMoney() or 0
-        local delta = cur - self.lastMoney
+        local cur = ESFN.SafeNumber(GetMoney and GetMoney(), nil)
+        if not cur then return end
+        local delta = cur - (self.lastMoney or cur)
         self.lastMoney = cur
         if delta == 0 then return end
         ESFN.DataStore:AddScalar("goldNet", delta)
@@ -371,14 +372,23 @@ function LevelingEconomyEngine:TickDowntimeAndDurability(dt)
     ds:AddScalar("timeSinceBlue", dt)
     ds:AddScalar("timeSinceEpic", dt)
 
-    if UnitIsGhost and UnitIsGhost("player") then
+    if UnitIsGhost and ESFN.SafeBool(UnitIsGhost("player"), false) then
         ds:AddScalar("timeGhost", dt)
     else
-        -- Check Drinking / Eating / First Aid buffs
-        if UnitBuff then
-            for i = 1, 40 do
-                local name = UnitBuff("player", i)
+        -- Check Drinking / Eating / First Aid buffs (C_UnitAuras for 11.0+/12.0+, UnitBuff fallback)
+        for i = 1, 40 do
+            local name
+            if C_UnitAuras and C_UnitAuras.GetBuffDataByIndex then
+                local aura = C_UnitAuras.GetBuffDataByIndex("player", i)
+                if not aura then break end
+                name = ESFN.SafeString(aura.name, nil)
+            elseif UnitBuff then
+                name = ESFN.SafeString(UnitBuff("player", i), nil)
                 if not name then break end
+            else
+                break
+            end
+            if name then
                 local l = name:lower()
                 if l:find("drink") or l:find("food") or l:find("refreshment") or l:find("eating") then
                     ds:AddScalar("timeDrinking", dt)

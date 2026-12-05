@@ -86,16 +86,15 @@ function MovementEngine:Tick(dt)
         end
     else
         self.speedSecret = true
-        speed = 0
     end
 
-    -- Granular movement/travel state classification
-    local isDead = UnitIsDeadOrGhost and UnitIsDeadOrGhost("player")
-    local onTaxi = UnitOnTaxi and UnitOnTaxi("player")
-    local isFlying = (IsFlying and IsFlying()) or onTaxi
-    local isMounted = IsMounted and IsMounted()
-    local isSwimming = IsSwimming and IsSwimming()
-    local isFalling = IsFalling and IsFalling() or false
+    -- Granular movement/travel state classification (secret-value safe)
+    local isDead = UnitIsDeadOrGhost and ESFN.SafeBool(UnitIsDeadOrGhost("player"), false) or false
+    local onTaxi = UnitOnTaxi and ESFN.SafeBool(UnitOnTaxi("player"), false) or false
+    local isFlying = (IsFlying and ESFN.SafeBool(IsFlying(), false)) or onTaxi
+    local isMounted = IsMounted and ESFN.SafeBool(IsMounted(), false) or false
+    local isSwimming = IsSwimming and ESFN.SafeBool(IsSwimming(), false) or false
+    local isFalling = IsFalling and ESFN.SafeBool(IsFalling(), false) or false
 
     -- Taint-free jump detection via IsFalling() rising edge
     if isFalling and not self.wasFalling and not isFlying and not isSwimming and not isDead then
@@ -110,12 +109,12 @@ function MovementEngine:Tick(dt)
     -- Detect new flight path takeoff
     if onTaxi and not self.wasOnTaxi then
         ds:AddScalar("taxisTaken", 1)
-        local nowMoney = GetMoney and GetMoney() or 0
-        if self.moneyBeforeTaxi > nowMoney then
+        local nowMoney = ESFN.SafeNumber(GetMoney and GetMoney(), nil)
+        if nowMoney and (self.moneyBeforeTaxi or 0) > nowMoney then
             ds:AddScalar("taxiGoldSpent", self.moneyBeforeTaxi - nowMoney)
         end
     end
-    self.wasOnTaxi = onTaxi and true or false
+    self.wasOnTaxi = onTaxi
 
     if isDead then
         ds:AddScalar("timeDead", dt)
@@ -123,16 +122,18 @@ function MovementEngine:Tick(dt)
         ds:AddScalar("timeFlying", dt)
     elseif isSwimming then
         ds:AddScalar("timeSwimming", dt)
-    elseif isMounted then
-        if speed > 0.05 then
-            ds:AddScalar("timeMounted", dt)
+    elseif speed ~= nil then
+        if isMounted then
+            if speed > 0.05 then
+                ds:AddScalar("timeMounted", dt)
+            else
+                ds:AddScalar("timeIdle", dt)
+            end
+        elseif speed > 0.05 then
+            ds:AddScalar("timeOnFoot", dt)
         else
             ds:AddScalar("timeIdle", dt)
         end
-    elseif speed > 0.05 then
-        ds:AddScalar("timeOnFoot", dt)
-    else
-        ds:AddScalar("timeIdle", dt)
     end
 
     -- Zone playtime tracking

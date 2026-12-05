@@ -148,7 +148,7 @@ M:Register({
         if s == 0 then return "1 in 1", 0.7, 0.7, 0.7 end
         local p = (b.critAttempts > 0) and (b.critExpectedSum / b.critAttempts) or ESFN.LuckEngine:GetExpectedCritProb(false, false)
         local res = ESFN.ProbabilityMath.StreakRarity(p, math.abs(s), s > 0)
-        local tag = s > 0 and "🔥" or "💀"
+        local tag = s > 0 and "[Hot]" or "[Dry]"
         return string.format("%s %s (%.1f%%)", tag, F.OneIn(res.oneIn), res.prob * 100), s > 0 and 0.25 or 1.0, s > 0 and 1.0 or 0.4, 0.45
     end,
 })
@@ -256,7 +256,7 @@ M:Register({
         local odds = ESFN.ProbabilityMath.NextCastOdds(p, 0.05, 3)
         return {
             { "Current Sheet Crit", F.Percent(p * 100, 1) },
-            { "P(≥1 Crit in Next 3 Hits)", F.Percent(odds.atLeastOneCrit * 100, 1) },
+            { "P(>=1 Crit in Next 3 Hits)", F.Percent(odds.atLeastOneCrit * 100, 1) },
             { "P(Back-to-Back Double Crit)", F.Percent(odds.doubleCrit * 100, 2) },
             { "P(Triple Crit)", F.Percent(odds.tripleCrit * 100, 2) },
             { "P(Double Miss @ 5%)", F.Percent(odds.doubleMiss * 100, 2) },

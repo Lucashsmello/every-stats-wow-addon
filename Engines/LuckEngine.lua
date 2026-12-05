@@ -64,7 +64,7 @@ function LuckEngine:Init()
     ESFN.EventBus:RegisterEvent("CHAT_MSG_LOOT", function(msg)
         msg = ESFN.SafeString(msg, "")
         if msg == "" then return end
-        local playerName = UnitName and UnitName("player") or ""
+        local playerName = ESFN.SafeString(UnitName and UnitName("player"), "")
         -- "Need Roll - 87 for [Item] by PlayerName"
         local rollVal, roller = msg:match("Roll %- (%d+) for .+ by ([^%s%.]+)")
         if rollVal and roller == playerName then

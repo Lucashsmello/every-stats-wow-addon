@@ -8,7 +8,7 @@ function SocialQuirkyEngine:Init()
     self.wasNearDeath = false
     self.atTrade = false
     self.atMail = false
-    self.lastMoney = GetMoney and GetMoney() or 0
+    self.lastMoney = ESFN.SafeNumber(GetMoney and GetMoney(), 0)
     self.fallStartHealth = nil
     self.wasFalling = false
 

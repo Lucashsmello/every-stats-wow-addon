@@ -120,20 +120,20 @@ M:Register({
 M:Register({
     id = "xp.eta", name = "Time to Level (ETA)", shortLabel = "ETA", category = CAT, defaultTimeframe = "rolling15m", supportsCI = true,
     format = function(tf, showCI)
-        local rem = (UnitXPMax and UnitXPMax("player") or 0) - (UnitXP and UnitXP("player") or 0)
+        local rem = ESFN.SafeNumber(UnitXPMax and UnitXPMax("player"), 0) - ESFN.SafeNumber(UnitXP and UnitXP("player"), 0)
         if rem <= 0 then return "Max", 0.65, 0.65, 0.65 end
         local rate, ci = ESFN.LevelingEconomyEngine:GetXPRateAndCI(tf)
-        if rate <= 0 then return "∞", 0.65, 0.65, 0.65 end
+        if rate <= 0 then return "N/A", 0.65, 0.65, 0.65 end
         local etaCI = ESFN.StatsMath.ETACI(rem, ci)
         return F.WithDurationCI((rem / rate) * 3600, etaCI, showCI), 0.72, 0.65, 1.0
     end,
     tooltip = function(tf, _, ciLevel)
-        local rem = (UnitXPMax and UnitXPMax("player") or 0) - (UnitXP and UnitXP("player") or 0)
+        local rem = ESFN.SafeNumber(UnitXPMax and UnitXPMax("player"), 0) - ESFN.SafeNumber(UnitXP and UnitXP("player"), 0)
         local rate, ci = ESFN.LevelingEconomyEngine:GetXPRateAndCI(tf)
         local etaCI = ESFN.StatsMath.ETACI(rem, ci)
         local lines = {
             { "Remaining XP", F.ShortNumber(rem, 1) },
-            { "Point Estimate", rate > 0 and F.Duration((rem / rate) * 3600) or "∞" },
+            { "Point Estimate", rate > 0 and F.Duration((rem / rate) * 3600) or "N/A" },
         }
         if etaCI.ready then
             lines[#lines + 1] = { string.format("%d%% ETA Range", ciLevel), string.format("[%s – %s]", F.Duration(etaCI.low), F.Duration(etaCI.high)) }

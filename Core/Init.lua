@@ -25,6 +25,13 @@ function ESFN.SafeString(value, fallback)
     return value
 end
 
+function ESFN.SafeBool(value, fallback)
+    if value == nil or ESFN.IsSecret(value) or type(value) ~= "boolean" then
+        return fallback or false
+    end
+    return value
+end
+
 -- Safe WoW API compatibility wrappers (WoW Forever 1.60.1 / Interface 16001)
 function ESFN.GetSpellName(spellID)
     if not spellID then return nil end
