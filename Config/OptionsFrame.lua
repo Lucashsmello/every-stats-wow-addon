@@ -45,11 +45,13 @@ function OptionsFrame:CreateFrame()
     f:SetSize(780, 560)
     f:SetPoint("CENTER")
     f:SetFrameStrata("DIALOG")
+    f:SetClampedToScreen(true)
     f:SetMovable(true)
     f:EnableMouse(true)
     f:RegisterForDrag("LeftButton")
     f:SetScript("OnDragStart", f.StartMoving)
     f:SetScript("OnDragStop", f.StopMovingOrSizing)
+    if UISpecialFrames then table.insert(UISpecialFrames, "ESFN_OptionsFrame") end
     if f.SetBackdrop then
         f:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
         f:SetBackdropColor(0.06, 0.07, 0.10, 0.96)
@@ -213,9 +215,12 @@ function OptionsFrame:CreateFrame()
     pHdr:SetPoint("TOPLEFT", 14, -114)
     pHdr:SetText("HUD Panels")
 
-    f.panelListContainer = CreateFrame("Frame", nil, f)
-    f.panelListContainer:SetPoint("TOPLEFT", 14, -134)
-    f.panelListContainer:SetSize(180, 320)
+    local panelScroll = CreateFrame("ScrollFrame", "ESFN_PanelListScroll", f, "UIPanelScrollFrameTemplate")
+    panelScroll:SetPoint("TOPLEFT", 14, -134)
+    panelScroll:SetSize(164, 320)
+    f.panelListContainer = CreateFrame("Frame", nil, panelScroll)
+    f.panelListContainer:SetSize(160, 320)
+    panelScroll:SetScrollChild(f.panelListContainer)
     f.panelRowBtns = {}
 
     -- Middle column: Selected Panel Settings & Active Metrics
@@ -289,9 +294,12 @@ function OptionsFrame:CreateFrame()
     end)
     f.fontPlusBtn:SetPoint("LEFT", f.fontMinusBtn, "RIGHT", 2, 0)
 
-    f.slotContainer = CreateFrame("Frame", nil, f)
-    f.slotContainer:SetPoint("TOPLEFT", 206, -192)
-    f.slotContainer:SetSize(280, 290)
+    local slotScroll = CreateFrame("ScrollFrame", "ESFN_SlotListScroll", f, "UIPanelScrollFrameTemplate")
+    slotScroll:SetPoint("TOPLEFT", 206, -192)
+    slotScroll:SetSize(262, 270)
+    f.slotContainer = CreateFrame("Frame", nil, slotScroll)
+    f.slotContainer:SetSize(260, 270)
+    slotScroll:SetScrollChild(f.slotContainer)
     f.slotRows = {}
 
     -- Right column: Metric Picker (click to add to selected panel)
@@ -329,6 +337,7 @@ function OptionsFrame:CreateFrame()
     f.ieEdit:SetSize(420, 20)
     f.ieEdit:SetPoint("LEFT", ieLabel, "RIGHT", 10, 0)
     f.ieEdit:SetAutoFocus(false)
+    f.ieEdit:SetScript("OnEscapePressed", f.ieEdit.ClearFocus)
 
     local expBtn = makeBtn(f, "Export", 70, 22, function()
         local str = ESFN.ProfileManager:ExportActiveProfile()
@@ -429,7 +438,7 @@ function OptionsFrame:Refresh()
         local cfg = profile.panels[id]
         local b = f.panelRowBtns[i]
         if not b then
-            b = makeBtn(f.panelListContainer, "", 176, 22, nil)
+            b = makeBtn(f.panelListContainer, "", 158, 22, nil)
             b:SetPoint("TOPLEFT", 0, -(i - 1) * 25)
             b:SetScript("OnClick", function(btn)
                 self.selectedPanelId = btn._panelId
@@ -463,8 +472,9 @@ function OptionsFrame:Refresh()
                 row:SetPoint("TOPLEFT", 0, -(i - 1) * 24)
                 row.lbl = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
                 row.lbl:SetPoint("LEFT", 2, 0)
-                row.lbl:SetWidth(98)
+                row.lbl:SetWidth(90)
                 row.lbl:SetJustifyH("LEFT")
+                if row.lbl.SetWordWrap then row.lbl:SetWordWrap(false) end
                 row.tfBtn = makeBtn(row, "live", 54, 18, function()
                     local s = row._slot
                     if not s then return end
@@ -522,9 +532,24 @@ function OptionsFrame:Refresh()
         end
     end
 
+    f.panelListContainer:SetHeight(math.max(320, #pIds * 25 + 10))
+    f.slotContainer:SetHeight(math.max(270, #(selPanel and selPanel.metrics or {}) * 24 + 10))
+
+    -- Category button highlight
+    for cat, cb in pairs(f.catBtns) do
+        if cb.SetBackdropBorderColor then
+            if cat == self.selectedCategory then
+                cb:SetBackdropBorderColor(0, 0.85, 1, 1)
+            else
+                cb:SetBackdropBorderColor(0.28, 0.35, 0.45, 0.9)
+            end
+        end
+    end
+
     -- Metric Picker by Category
     for _, b in ipairs(f.pickerBtns) do b:Hide() end
     local list = ESFN.Metrics:GetByCategory(self.selectedCategory)
+    f.pickerChild:SetHeight(math.max(300, #list * 22 + 10))
     for i, def in ipairs(list) do
         local b = f.pickerBtns[i]
         if not b then

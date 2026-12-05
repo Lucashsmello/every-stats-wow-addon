@@ -74,12 +74,24 @@ function Registry:Evaluate(slot)
         local v = (type(numVal) == "number") and numVal or parseThresholdNumber(text)
         if v then
             local th = slot.thresholds
-            if v >= (th.high or 0) then
-                r, g, b = 0.2, 1.0, 0.45
-            elseif v >= (th.low or 0) then
-                r, g, b = 1.0, 0.85, 0.2
+            local invert = th.invert
+            if invert == nil then invert = def.invertThresholds end
+            if invert then
+                if v <= (th.low or 0) then
+                    r, g, b = 0.2, 1.0, 0.45
+                elseif v <= (th.high or 0) then
+                    r, g, b = 1.0, 0.85, 0.2
+                else
+                    r, g, b = 1.0, 0.3, 0.3
+                end
             else
-                r, g, b = 1.0, 0.3, 0.3
+                if v >= (th.high or 0) then
+                    r, g, b = 0.2, 1.0, 0.45
+                elseif v >= (th.low or 0) then
+                    r, g, b = 1.0, 0.85, 0.2
+                else
+                    r, g, b = 1.0, 0.3, 0.3
+                end
             end
         end
     end

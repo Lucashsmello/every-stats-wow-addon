@@ -57,11 +57,13 @@ function Dashboard:CreateFrame()
     f:SetSize(740, 520)
     f:SetPoint("CENTER")
     f:SetFrameStrata("DIALOG")
+    f:SetClampedToScreen(true)
     f:SetMovable(true)
     f:EnableMouse(true)
     f:RegisterForDrag("LeftButton")
     f:SetScript("OnDragStart", f.StartMoving)
     f:SetScript("OnDragStop", f.StopMovingOrSizing)
+    if UISpecialFrames then table.insert(UISpecialFrames, "ESFN_DashboardFrame") end
     styleDarkPanel(f)
 
     -- Title bar
@@ -142,12 +144,14 @@ function Dashboard:CreateFrame()
     itemEdit:SetPoint("LEFT", pinLabel, "RIGHT", 10, 0)
     itemEdit:SetAutoFocus(false)
     itemEdit:SetText("Linen Cloth")
+    itemEdit:SetScript("OnEscapePressed", itemEdit.ClearFocus)
 
     local rateEdit = CreateFrame("EditBox", nil, f, "InputBoxTemplate")
     rateEdit:SetSize(55, 20)
     rateEdit:SetPoint("LEFT", itemEdit, "RIGHT", 10, 0)
     rateEdit:SetAutoFocus(false)
     rateEdit:SetText("35")
+    rateEdit:SetScript("OnEscapePressed", rateEdit.ClearFocus)
 
     local pctLbl = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     pctLbl:SetPoint("LEFT", rateEdit, "RIGHT", 4, 0)
@@ -208,6 +212,8 @@ function Dashboard:ShowExportModal()
         m:SetSize(480, 240)
         m:SetPoint("CENTER")
         m:SetFrameStrata("FULLSCREEN_DIALOG")
+        m:SetClampedToScreen(true)
+        if UISpecialFrames then table.insert(UISpecialFrames, "ESFN_ExportModal") end
         styleDarkPanel(m)
         local t = m:CreateFontString(nil, "OVERLAY", "GameFontNormal")
         t:SetPoint("TOPLEFT", 12, -10)
@@ -221,6 +227,7 @@ function Dashboard:ShowExportModal()
         eb:SetPoint("TOPLEFT", 14, -40)
         eb:SetPoint("BOTTOMRIGHT", -14, 42)
         eb:SetAutoFocus(false)
+        eb:SetScript("OnEscapePressed", eb.ClearFocus)
         m.eb = eb
 
         local b1 = makeButton(m, "Chat", 70, 22, function() eb:SetText(self:FormatRecap("chat")); eb:HighlightText(); eb:SetFocus() end)
@@ -474,6 +481,7 @@ function Dashboard:Refresh()
     end
 
     self.frame.bodyText:SetText(self:BuildTabText())
+    self.frame.content:SetHeight(math.max(360, (self.frame.bodyText:GetStringHeight() or 400) + 24))
 end
 
 function Dashboard:Toggle()

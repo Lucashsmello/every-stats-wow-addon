@@ -92,9 +92,13 @@ function SparklineRenderer.UpdateBar(parentBtn, ratio, r, g, b)
         parentBtn.barFill = fill
     end
     local clamped = math.max(0, math.min(1, ratio))
+    parentBtn.barBg:Show()
+    if clamped <= 0 then
+        parentBtn.barFill:Hide()
+        return
+    end
     local w = math.max(1, (parentBtn:GetWidth() or 40) * clamped)
     parentBtn.barFill:SetWidth(w)
     parentBtn.barFill:SetVertexColor(r or 0.2, g or 0.85, b or 1.0, 0.95)
-    parentBtn.barBg:Show()
     parentBtn.barFill:Show()
 end

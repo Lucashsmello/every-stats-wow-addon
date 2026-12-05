@@ -50,7 +50,7 @@ function TooltipBuilder:ShowForSlot(ownerFrame, slot, panelName)
 
     GameTooltip:AddLine(" ")
     GameTooltip:AddLine("|cff888888Panel: " .. tostring(panelName or "") .. "|r")
-    GameTooltip:AddLine("|cff00ff00Left-Click:|r Open Nerd Dashboard   |cff00ff00Right-Click:|r Configure Panel", 0.7, 0.7, 0.7)
+    GameTooltip:AddLine("|cff00ff00Left-Click:|r Open Nerd Dashboard   |cff00ff00Right-Click:|r Configure Panel", 0.7, 0.7, 0.7, true)
     GameTooltip:Show()
 end
 
