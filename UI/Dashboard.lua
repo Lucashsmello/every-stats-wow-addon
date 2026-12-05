@@ -88,9 +88,7 @@ function Dashboard:CreateFrame()
     f.ciBtn = ciBtn
 
     local resetBtn = makeButton(f, "Reset Session", 92, 22, function()
-        ESFN.DataStore:ResetSession()
-        ESFN:Print(ESFN.L["SESSION_RESET_MSG"])
-        self:Refresh()
+        self:ShowResetConfirmModal()
     end)
     resetBtn:SetPoint("RIGHT", ciBtn, "LEFT", -6, 0)
 
@@ -173,9 +171,66 @@ function Dashboard:CreateFrame()
     end)
     exportBtn:SetPoint("BOTTOMRIGHT", -14, 14)
 
+    f:SetScript("OnHide", function()
+        if f.resetModal then f.resetModal:Hide() end
+    end)
+
     f:Hide()
     self.frame = f
     return f
+end
+
+function Dashboard:ShowResetConfirmModal()
+    local f = self:CreateFrame()
+    if not f.resetModal then
+        local overlay = ESFN.CreateBackdropFrame("Frame", nil, f)
+        overlay:SetAllPoints(f)
+        overlay:SetFrameLevel(f:GetFrameLevel() + 20)
+        overlay:EnableMouse(true)
+        if overlay.SetBackdrop then
+            overlay:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8" })
+            overlay:SetBackdropColor(0, 0, 0, 0.65)
+        end
+
+        local box = ESFN.CreateBackdropFrame("Frame", nil, overlay)
+        box:SetSize(400, 140)
+        box:SetPoint("CENTER")
+        if box.SetBackdrop then
+            box:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
+            box:SetBackdropColor(0.07, 0.08, 0.12, 0.98)
+            box:SetBackdropBorderColor(0.85, 0.3, 0.25, 0.95)
+        end
+
+        local title = box:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+        title:SetPoint("TOPLEFT", 16, -14)
+        title:SetText("|cffff6666Reset Session Statistics?|r")
+
+        local body = box:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        body:SetPoint("TOPLEFT", 16, -42)
+        body:SetPoint("TOPRIGHT", -16, -42)
+        body:SetJustifyH("LEFT")
+        body:SetWordWrap(true)
+        body:SetText("This will clear all current session counters and timers. All-Time (Character) and Account-Wide totals will not be affected.")
+
+        local confirmBtn = makeButton(box, "Reset Session", 120, 24, function()
+            overlay:Hide()
+            ESFN.DataStore:ResetSession()
+            ESFN:Print(ESFN.L["SESSION_RESET_MSG"])
+            self:Refresh()
+        end)
+        if confirmBtn.SetBackdropBorderColor then
+            confirmBtn:SetBackdropBorderColor(0.85, 0.3, 0.25, 0.95)
+        end
+        confirmBtn:SetPoint("BOTTOMLEFT", 16, 14)
+
+        local cancelBtn = makeButton(box, "Cancel", 80, 24, function()
+            overlay:Hide()
+        end)
+        cancelBtn:SetPoint("BOTTOMRIGHT", -16, 14)
+
+        f.resetModal = overlay
+    end
+    f.resetModal:Show()
 end
 
 function Dashboard:FormatRecap(fmt)

@@ -169,12 +169,65 @@ function ProfileManager.CreatePresetProfile(presetName)
     return base
 end
 
+function ProfileManager:SaveUndoBackup(reason)
+    local db = ESFN.DataStore and ESFN.DataStore.globalDB
+    if not db or not self.profile then return end
+    db.lastBackup = {
+        profileName = self.activeProfileName or "Default",
+        data = deepCopy(self.profile),
+        reason = reason or "overwrite",
+        timestamp = time and time() or 0,
+    }
+end
+
+function ProfileManager:CanUndoProfileChange()
+    local db = ESFN.DataStore and ESFN.DataStore.globalDB
+    return db ~= nil and type(db.lastBackup) == "table" and type(db.lastBackup.data) == "table"
+end
+
+function ProfileManager:GetUndoBackupInfo()
+    local db = ESFN.DataStore and ESFN.DataStore.globalDB
+    if not self:CanUndoProfileChange() then return nil end
+    return db.lastBackup.profileName, db.lastBackup.reason, db.lastBackup.timestamp
+end
+
+function ProfileManager:UndoProfileChange()
+    local db = ESFN.DataStore and ESFN.DataStore.globalDB
+    if not self:CanUndoProfileChange() then return false end
+    local backup = db.lastBackup
+    local targetName = backup.profileName or self.activeProfileName or "Default"
+    db.profiles[targetName] = deepCopy(backup.data)
+    db.lastBackup = nil
+    self.activeProfileName = targetName
+    if db.charProfileMap then
+        db.charProfileMap[ESFN:GetPlayerKey()] = targetName
+    end
+    self.profile = db.profiles[targetName]
+    self:NotifyChange()
+    return true, targetName
+end
+
 function ProfileManager:ApplyPreset(presetName)
     local db = ESFN.DataStore.globalDB
+    self:SaveUndoBackup("preset:" .. tostring(presetName))
     local newProfile = ProfileManager.CreatePresetProfile(presetName)
     db.profiles[self.activeProfileName] = newProfile
     self.profile = newProfile
     self:NotifyChange()
+end
+
+function ProfileManager:ApplyPresetAsNew(presetName, customName)
+    local db = ESFN.DataStore.globalDB
+    local baseName = (customName and customName ~= "") and customName or tostring(presetName)
+    local name = baseName
+    local idx = 1
+    while db.profiles[name] do
+        idx = idx + 1
+        name = baseName .. " " .. tostring(idx)
+    end
+    db.profiles[name] = ProfileManager.CreatePresetProfile(presetName)
+    self:SwitchProfile(name)
+    return name
 end
 
 function ProfileManager:Init()
@@ -259,6 +312,40 @@ function ProfileManager:DeleteProfile(name)
         self:SwitchProfile("Default")
     end
     return true
+end
+
+function ProfileManager:RenameProfile(oldName, newName)
+    local db = ESFN.DataStore.globalDB
+    if not oldName or oldName == "Default" or not db.profiles[oldName] then
+        return false, "Cannot rename Default or missing profile"
+    end
+    newName = type(newName) == "string" and newName:match("^%s*(.-)%s*$") or ""
+    if newName == "" then
+        return false, "Profile name cannot be empty"
+    end
+    if newName == oldName then
+        return true, newName
+    end
+    if db.profiles[newName] then
+        return false, "A profile with that name already exists"
+    end
+    db.profiles[newName] = db.profiles[oldName]
+    db.profiles[oldName] = nil
+    if db.charProfileMap then
+        for charKey, mapped in pairs(db.charProfileMap) do
+            if mapped == oldName then
+                db.charProfileMap[charKey] = newName
+            end
+        end
+    end
+    if db.lastBackup and db.lastBackup.profileName == oldName then
+        db.lastBackup.profileName = newName
+    end
+    if self.activeProfileName == oldName then
+        self.activeProfileName = newName
+    end
+    self:NotifyChange()
+    return true, newName
 end
 
 function ProfileManager:SetLocked(locked)
@@ -414,6 +501,15 @@ local function sanitizeProfile(tbl)
             if type(p.metrics) ~= "table" then p.metrics = {} end
         end
     end
+end
+
+function ProfileManager:ValidateImport(encoded)
+    local tbl, err = ESFN.Serializer.Import(encoded)
+    if not tbl then return false, err end
+    if type(tbl.panels) ~= "table" then
+        return false, "Imported data does not contain valid panels"
+    end
+    return true
 end
 
 function ProfileManager:ImportProfile(encoded, targetName)

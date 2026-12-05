@@ -176,29 +176,31 @@ function OptionsFrame:CreateFrame()
     local presets = ESFN.ProfileManager.GetStarterPresetNames()
     local prevP = presetLbl
     for _, pName in ipairs(presets) do
-        local pb = makeBtn(f, pName, 96, 18, function()
-            ESFN.ProfileManager:ApplyPreset(pName)
-            self.selectedPanelId = nil
-            ESFN:Print("Applied preset: |cff00ff00" .. pName .. "|r")
-            self:Refresh()
+        local pb = makeBtn(f, pName, 88, 18, function()
+            self:ShowPresetConfirmModal(pName)
+        end)
+        pb:HookScript("OnEnter", function(btn)
+            if GameTooltip then
+                GameTooltip:SetOwner(btn, "ANCHOR_TOP")
+                GameTooltip:ClearLines()
+                GameTooltip:AddLine(pName, 0, 0.85, 1)
+                GameTooltip:AddLine("Click to apply as a new profile or overwrite current (with confirmation).", 0.8, 0.8, 0.8, true)
+                GameTooltip:Show()
+            end
+        end)
+        pb:HookScript("OnLeave", function()
+            if GameTooltip then GameTooltip:Hide() end
         end)
         pb:SetPoint("LEFT", prevP, "RIGHT", 6, 0)
         prevP = pb
     end
 
-    f.profBtn = makeBtn(f, "Profile: Default", 140, 18, function()
-        local pm = ESFN.ProfileManager
-        local names = pm:GetProfileNames()
-        local cur = pm.activeProfileName
-        local nextName = names[1]
-        for i = 1, #names do
-            if names[i] == cur then nextName = names[(i % #names) + 1]; break end
-        end
-        if nextName then pm:SwitchProfile(nextName); self.selectedPanelId = nil; self:Refresh() end
+    f.profBtn = makeBtn(f, "Profile: Default v", 128, 18, function()
+        self:ToggleProfileMenu()
     end)
-    f.profBtn:SetPoint("LEFT", prevP, "RIGHT", 12, 0)
+    f.profBtn:SetPoint("LEFT", prevP, "RIGHT", 10, 0)
 
-    local newProfBtn = makeBtn(f, "+ Char Profile", 92, 18, function()
+    local newProfBtn = makeBtn(f, "+ Char Profile", 86, 18, function()
         local pm = ESFN.ProfileManager
         local cKey = ESFN:GetPlayerKey()
         if not pm:SwitchProfile(cKey) then
@@ -209,6 +211,30 @@ function OptionsFrame:CreateFrame()
         self:Refresh()
     end)
     newProfBtn:SetPoint("LEFT", f.profBtn, "RIGHT", 6, 0)
+
+    f.undoBtn = makeBtn(f, "Undo", 52, 18, function()
+        local pm = ESFN.ProfileManager
+        local ok, restoredName = pm:UndoProfileChange()
+        if ok then
+            self.selectedPanelId = nil
+            ESFN:Print(string.format(ESFN.L["PROFILE_UNDO_MSG"], tostring(restoredName)))
+            self:Refresh()
+        end
+    end)
+    f.undoBtn:HookScript("OnEnter", function(btn)
+        if GameTooltip and ESFN.ProfileManager:CanUndoProfileChange() then
+            local pName = ESFN.ProfileManager:GetUndoBackupInfo()
+            GameTooltip:SetOwner(btn, "ANCHOR_TOP")
+            GameTooltip:ClearLines()
+            GameTooltip:AddLine("Undo Last Overwrite", 1, 0.82, 0)
+            GameTooltip:AddLine("Restore previous layout for profile: " .. tostring(pName), 0.85, 0.85, 0.85, true)
+            GameTooltip:Show()
+        end
+    end)
+    f.undoBtn:HookScript("OnLeave", function()
+        if GameTooltip then GameTooltip:Hide() end
+    end)
+    f.undoBtn:SetPoint("LEFT", newProfBtn, "RIGHT", 6, 0)
 
     -- Left column: Panel List
     local pHdr = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
@@ -245,11 +271,21 @@ function OptionsFrame:CreateFrame()
     f.layoutBtn:SetPoint("LEFT", f.enableBtn, "RIGHT", 4, 0)
 
     f.delPanelBtn = makeBtn(f.panelControls, "Delete", 58, 20, function()
-        if self.selectedPanelId then
-            ESFN.ProfileManager:DeletePanel(self.selectedPanelId)
-            self.selectedPanelId = nil
-            self:Refresh()
-        end
+        local p = self:GetSelectedPanel()
+        local pId = self.selectedPanelId
+        if not p or not pId then return end
+        local pName = p.name or pId
+        self:ShowConfirmModal({
+            title = "Delete Panel: |cffff6666" .. tostring(pName) .. "|r",
+            body = "Remove this panel and all of its placed metrics from profile |cffffd100" .. tostring(ESFN.ProfileManager.activeProfileName) .. "|r?",
+            confirmText = "Delete Panel",
+            isDestructive = true,
+            onConfirm = function()
+                ESFN.ProfileManager:DeletePanel(pId)
+                self.selectedPanelId = nil
+                self:Refresh()
+            end,
+        })
     end)
     f.delPanelBtn:SetPoint("LEFT", f.layoutBtn, "RIGHT", 4, 0)
 
@@ -350,20 +386,383 @@ function OptionsFrame:CreateFrame()
 
     local impBtn = makeBtn(f, "Import", 70, 22, function()
         local str = f.ieEdit:GetText()
-        local ok, res = ESFN.ProfileManager:ImportProfile(str)
-        if ok then
-            ESFN:Print("Imported profile: |cff00ff00" .. tostring(res) .. "|r")
-            self.selectedPanelId = nil
-            self:Refresh()
-        else
-            ESFN:Print("|cffff4444Import failed:|r " .. tostring(res))
+        local okValid, err = ESFN.ProfileManager:ValidateImport(str)
+        if not okValid then
+            ESFN:Print("|cffff4444Import failed:|r " .. tostring(err))
+            return
         end
+        self:ShowConfirmModal({
+            title = "Import Profile",
+            body = "Enter a name for the imported profile (leave blank for an automatic name):",
+            confirmText = "Import",
+            hasInput = true,
+            defaultInput = "",
+            onConfirm = function(inputName)
+                local target = inputName and inputName:match("^%s*(.-)%s*$") or ""
+                local ok, res = ESFN.ProfileManager:ImportProfile(str, target ~= "" and target or nil)
+                if ok then
+                    ESFN:Print("Imported profile: |cff00ff00" .. tostring(res) .. "|r")
+                    f.ieEdit:SetText("")
+                    self.selectedPanelId = nil
+                    self:Refresh()
+                else
+                    ESFN:Print("|cffff4444Import failed:|r " .. tostring(res))
+                end
+            end,
+        })
     end)
     impBtn:SetPoint("LEFT", expBtn, "RIGHT", 6, 0)
+
+    f:SetScript("OnHide", function()
+        if f.presetModal then f.presetModal:Hide() end
+        if f.confirmModal then f.confirmModal:Hide() end
+        if f.profileMenu then f.profileMenu:Hide() end
+    end)
 
     f:Hide()
     self.frame = f
     return f
+end
+
+function OptionsFrame:ShowPresetConfirmModal(presetName)
+    local f = self:CreateFrame()
+    if not f.presetModal then
+        local overlay = ESFN.CreateBackdropFrame("Frame", nil, f)
+        overlay:SetAllPoints(f)
+        overlay:SetFrameLevel(f:GetFrameLevel() + 20)
+        overlay:EnableMouse(true)
+        if overlay.SetBackdrop then
+            overlay:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8" })
+            overlay:SetBackdropColor(0, 0, 0, 0.65)
+        end
+
+        local box = ESFN.CreateBackdropFrame("Frame", nil, overlay)
+        box:SetSize(450, 172)
+        box:SetPoint("CENTER")
+        if box.SetBackdrop then
+            box:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
+            box:SetBackdropColor(0.07, 0.08, 0.12, 0.98)
+            box:SetBackdropBorderColor(0.95, 0.65, 0.15, 0.95)
+        end
+
+        box.title = box:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+        box.title:SetPoint("TOPLEFT", 16, -14)
+
+        box.body = box:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        box.body:SetPoint("TOPLEFT", 16, -42)
+        box.body:SetPoint("TOPRIGHT", -16, -42)
+        box.body:SetJustifyH("LEFT")
+        box.body:SetWordWrap(true)
+
+        box.newBtn = makeBtn(box, ESFN.L["PRESET_BTN_NEW"], 145, 24, function()
+            local pName = overlay._pendingPreset
+            overlay:Hide()
+            if pName then
+                local createdName = ESFN.ProfileManager:ApplyPresetAsNew(pName)
+                self.selectedPanelId = nil
+                ESFN:Print(string.format(ESFN.L["PRESET_CREATED_MSG"], tostring(createdName), tostring(pName)))
+                self:Refresh()
+            end
+        end)
+        if box.newBtn.SetBackdropBorderColor then
+            box.newBtn:SetBackdropBorderColor(0, 0.85, 1, 1)
+        end
+        box.newBtn:SetPoint("BOTTOMLEFT", 16, 14)
+
+        box.overwriteBtn = makeBtn(box, ESFN.L["PRESET_BTN_OVERWRITE"], 135, 24, function()
+            local pName = overlay._pendingPreset
+            overlay:Hide()
+            if pName then
+                local activeName = ESFN.ProfileManager.activeProfileName
+                ESFN.ProfileManager:ApplyPreset(pName)
+                self.selectedPanelId = nil
+                ESFN:Print(string.format(ESFN.L["PRESET_APPLIED_MSG"], tostring(pName), tostring(activeName)))
+                self:Refresh()
+            end
+        end)
+        if box.overwriteBtn.SetBackdropBorderColor then
+            box.overwriteBtn:SetBackdropBorderColor(0.85, 0.3, 0.25, 0.95)
+        end
+        box.overwriteBtn:SetPoint("LEFT", box.newBtn, "RIGHT", 10, 0)
+
+        box.cancelBtn = makeBtn(box, ESFN.L["PRESET_BTN_CANCEL"], 80, 24, function()
+            overlay:Hide()
+        end)
+        box.cancelBtn:SetPoint("BOTTOMRIGHT", -16, 14)
+
+        overlay.box = box
+        f.presetModal = overlay
+    end
+
+    local modal = f.presetModal
+    modal._pendingPreset = presetName
+    local activeName = ESFN.ProfileManager.activeProfileName or "Default"
+    modal.box.title:SetText(string.format(ESFN.L["PRESET_MODAL_TITLE"], tostring(presetName)))
+    modal.box.body:SetText(string.format(ESFN.L["PRESET_MODAL_BODY"], tostring(activeName)))
+    if f.profileMenu then f.profileMenu:Hide() end
+    modal:Show()
+end
+
+function OptionsFrame:ShowConfirmModal(opts)
+    local f = self:CreateFrame()
+    if f.profileMenu then f.profileMenu:Hide() end
+    if not f.confirmModal then
+        local overlay = ESFN.CreateBackdropFrame("Frame", nil, f)
+        overlay:SetAllPoints(f)
+        overlay:SetFrameLevel(f:GetFrameLevel() + 25)
+        overlay:EnableMouse(true)
+        if overlay.SetBackdrop then
+            overlay:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8" })
+            overlay:SetBackdropColor(0, 0, 0, 0.65)
+        end
+
+        local box = ESFN.CreateBackdropFrame("Frame", nil, overlay)
+        box:SetSize(420, 155)
+        box:SetPoint("CENTER")
+        if box.SetBackdrop then
+            box:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
+            box:SetBackdropColor(0.07, 0.08, 0.12, 0.98)
+            box:SetBackdropBorderColor(0.18, 0.55, 0.78, 0.95)
+        end
+
+        box.title = box:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+        box.title:SetPoint("TOPLEFT", 16, -14)
+
+        box.body = box:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        box.body:SetPoint("TOPLEFT", 16, -42)
+        box.body:SetPoint("TOPRIGHT", -16, -42)
+        box.body:SetJustifyH("LEFT")
+        box.body:SetWordWrap(true)
+
+        box.input = CreateFrame("EditBox", nil, box, "InputBoxTemplate")
+        box.input:SetSize(380, 22)
+        box.input:SetPoint("BOTTOMLEFT", 20, 50)
+        box.input:SetAutoFocus(false)
+        box.input:SetScript("OnEscapePressed", function()
+            overlay:Hide()
+        end)
+        box.input:SetScript("OnEnterPressed", function()
+            if box.confirmBtn then
+                local fn = box.confirmBtn:GetScript("OnClick")
+                if fn then fn(box.confirmBtn) end
+            end
+        end)
+
+        box.confirmBtn = makeBtn(box, "Confirm", 130, 24, function()
+            local o = overlay._opts
+            local text = box.input:GetText()
+            overlay:Hide()
+            if o and o.onConfirm then
+                o.onConfirm(text)
+            end
+        end)
+        box.confirmBtn:SetPoint("BOTTOMLEFT", 16, 14)
+
+        box.cancelBtn = makeBtn(box, "Cancel", 80, 24, function()
+            overlay:Hide()
+        end)
+        box.cancelBtn:SetPoint("BOTTOMRIGHT", -16, 14)
+
+        overlay.box = box
+        f.confirmModal = overlay
+    end
+
+    local modal = f.confirmModal
+    modal._opts = opts or {}
+    local box = modal.box
+    box.title:SetText(opts.title or "Confirm")
+    box.body:SetText(opts.body or "")
+    box.confirmBtn.fs:SetText(opts.confirmText or "Confirm")
+    box.cancelBtn.fs:SetText(opts.cancelText or "Cancel")
+
+    if box.SetBackdropBorderColor then
+        if opts.isDestructive then
+            box:SetBackdropBorderColor(0.85, 0.3, 0.25, 0.95)
+        else
+            box:SetBackdropBorderColor(0.18, 0.55, 0.78, 0.95)
+        end
+    end
+    if box.confirmBtn.SetBackdropBorderColor then
+        if opts.isDestructive then
+            box.confirmBtn:SetBackdropBorderColor(0.85, 0.3, 0.25, 0.95)
+        else
+            box.confirmBtn:SetBackdropBorderColor(0, 0.85, 1, 1)
+        end
+    end
+
+    if opts.hasInput then
+        box:SetHeight(170)
+        box.input:SetText(opts.defaultInput or "")
+        box.input:Show()
+        box.input:SetFocus()
+        box.input:HighlightText()
+    else
+        box:SetHeight(140)
+        box.input:Hide()
+        box.input:ClearFocus()
+    end
+
+    modal:Show()
+end
+
+function OptionsFrame:ToggleProfileMenu()
+    local f = self:CreateFrame()
+    if f.profileMenu and f.profileMenu:IsShown() then
+        f.profileMenu:Hide()
+        return
+    end
+    self:RefreshProfileMenu()
+    f.profileMenu:Show()
+end
+
+function OptionsFrame:RefreshProfileMenu()
+    local f = self:CreateFrame()
+    if not f.profileMenu then
+        local m = ESFN.CreateBackdropFrame("Frame", nil, f)
+        m:SetWidth(210)
+        m:SetPoint("TOPLEFT", f.profBtn, "BOTTOMLEFT", 0, -2)
+        m:SetFrameLevel(f:GetFrameLevel() + 18)
+        m:EnableMouse(true)
+        if m.SetBackdrop then
+            m:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
+            m:SetBackdropColor(0.07, 0.08, 0.12, 0.98)
+            m:SetBackdropBorderColor(0.18, 0.55, 0.78, 0.95)
+        end
+        m.profileBtns = {}
+
+        m.newBtn = makeBtn(m, "+ New (Clone Current)", 194, 20, function()
+            local cur = ESFN.ProfileManager.activeProfileName or "Default"
+            self:ShowConfirmModal({
+                title = "Create New Profile",
+                body = "Enter a name for the new profile (cloned from |cffffd100" .. tostring(cur) .. "|r):",
+                confirmText = "Create Profile",
+                hasInput = true,
+                defaultInput = cur .. " Copy",
+                onConfirm = function(name)
+                    local trimmed = name and name:match("^%s*(.-)%s*$") or ""
+                    if trimmed == "" then
+                        ESFN:Print("|cffff4444Profile creation failed:|r Name cannot be empty.")
+                        return
+                    end
+                    if ESFN.ProfileManager:CreateProfile(trimmed, cur) then
+                        self.selectedPanelId = nil
+                        ESFN:Print("Created profile: |cff00ff00" .. trimmed .. "|r")
+                        self:Refresh()
+                    else
+                        ESFN:Print("|cffff4444Profile creation failed:|r Name already exists or invalid.")
+                    end
+                end,
+            })
+        end)
+
+        m.renameBtn = makeBtn(m, "Rename Current", 194, 20, function()
+            local cur = ESFN.ProfileManager.activeProfileName or "Default"
+            if cur == "Default" then return end
+            self:ShowConfirmModal({
+                title = "Rename Profile",
+                body = "Enter a new name for profile |cffffd100" .. tostring(cur) .. "|r:",
+                confirmText = "Rename",
+                hasInput = true,
+                defaultInput = cur,
+                onConfirm = function(newName)
+                    local ok, res = ESFN.ProfileManager:RenameProfile(cur, newName)
+                    if ok then
+                        ESFN:Print("Renamed profile to: |cff00ff00" .. tostring(res) .. "|r")
+                        self:Refresh()
+                    else
+                        ESFN:Print("|cffff4444Rename failed:|r " .. tostring(res))
+                    end
+                end,
+            })
+        end)
+
+        m.deleteBtn = makeBtn(m, "Delete Current", 194, 20, function()
+            local cur = ESFN.ProfileManager.activeProfileName or "Default"
+            if cur == "Default" then return end
+            self:ShowConfirmModal({
+                title = "Delete Profile: |cffff6666" .. tostring(cur) .. "|r",
+                body = "Permanently delete profile |cffffd100" .. tostring(cur) .. "|r? Characters using it will fall back to Default.",
+                confirmText = "Delete Profile",
+                isDestructive = true,
+                onConfirm = function()
+                    if ESFN.ProfileManager:DeleteProfile(cur) then
+                        self.selectedPanelId = nil
+                        ESFN:Print("Deleted profile: |cffff6666" .. tostring(cur) .. "|r")
+                        self:Refresh()
+                    end
+                end,
+            })
+        end)
+
+        f.profileMenu = m
+    end
+
+    local m = f.profileMenu
+    local pm = ESFN.ProfileManager
+    local names = pm:GetProfileNames()
+    local cur = pm.activeProfileName or "Default"
+
+    for _, b in ipairs(m.profileBtns) do b:Hide() end
+    local y = -8
+    for i, name in ipairs(names) do
+        local b = m.profileBtns[i]
+        if not b then
+            b = makeBtn(m, "", 194, 20, nil)
+            b:SetScript("OnClick", function(btn)
+                pm:SwitchProfile(btn._profileName)
+                self.selectedPanelId = nil
+                m:Hide()
+                self:Refresh()
+            end)
+            m.profileBtns[i] = b
+        end
+        b._profileName = name
+        b:ClearAllPoints()
+        b:SetPoint("TOPLEFT", 8, y)
+        local isActive = (name == cur)
+        b.fs:SetText((isActive and "|cff00d4ff> |r" or "  ") .. name)
+        if b.SetBackdropBorderColor then
+            if isActive then
+                b:SetBackdropBorderColor(0, 0.85, 1, 1)
+            else
+                b:SetBackdropBorderColor(0.28, 0.35, 0.45, 0.9)
+            end
+        end
+        b:Show()
+        y = y - 23
+    end
+
+    y = y - 6
+    m.newBtn:ClearAllPoints()
+    m.newBtn:SetPoint("TOPLEFT", 8, y)
+    y = y - 23
+
+    local canModify = (cur ~= "Default")
+    m.renameBtn:ClearAllPoints()
+    m.renameBtn:SetPoint("TOPLEFT", 8, y)
+    if canModify then
+        if m.renameBtn.Enable then m.renameBtn:Enable() end
+        m.renameBtn:SetAlpha(1.0)
+    else
+        if m.renameBtn.Disable then m.renameBtn:Disable() end
+        m.renameBtn:SetAlpha(0.35)
+    end
+    y = y - 23
+
+    m.deleteBtn:ClearAllPoints()
+    m.deleteBtn:SetPoint("TOPLEFT", 8, y)
+    if canModify then
+        if m.deleteBtn.Enable then m.deleteBtn:Enable() end
+        m.deleteBtn:SetAlpha(1.0)
+        if m.deleteBtn.SetBackdropBorderColor then m.deleteBtn:SetBackdropBorderColor(0.85, 0.3, 0.25, 0.95) end
+    else
+        if m.deleteBtn.Disable then m.deleteBtn:Disable() end
+        m.deleteBtn:SetAlpha(0.35)
+        if m.deleteBtn.SetBackdropBorderColor then m.deleteBtn:SetBackdropBorderColor(0.28, 0.35, 0.45, 0.9) end
+    end
+    y = y - 28
+
+    m:SetHeight(-y)
 end
 
 function OptionsFrame:GetSelectedPanel()
@@ -389,7 +788,25 @@ function OptionsFrame:Refresh()
     f.ciToggleBtn.fs:SetText("Global CI: " .. (pm:GetShowCI() and "ON" or "OFF"))
     f.ciLevelBtn.fs:SetText("Level: " .. pm:GetCILevel() .. "%")
     if f.profBtn then
-        f.profBtn.fs:SetText("Profile: " .. tostring(pm.activeProfileName or "Default"))
+        f.profBtn.fs:SetText("Profile: " .. tostring(pm.activeProfileName or "Default") .. " v")
+    end
+    if f.undoBtn then
+        local canUndo = pm:CanUndoProfileChange()
+        if canUndo then
+            if f.undoBtn.Enable then f.undoBtn:Enable() end
+            f.undoBtn:SetAlpha(1.0)
+            f.undoBtn.fs:SetText("|cffffd100Undo|r")
+            if f.undoBtn.SetBackdropBorderColor then
+                f.undoBtn:SetBackdropBorderColor(1.0, 0.82, 0.0, 0.95)
+            end
+        else
+            if f.undoBtn.Disable then f.undoBtn:Disable() end
+            f.undoBtn:SetAlpha(0.35)
+            f.undoBtn.fs:SetText("Undo")
+            if f.undoBtn.SetBackdropBorderColor then
+                f.undoBtn:SetBackdropBorderColor(0.28, 0.35, 0.45, 0.9)
+            end
+        end
     end
     if f.bootToggleBtn then
         local b = pm:GetBootstrapConfig()

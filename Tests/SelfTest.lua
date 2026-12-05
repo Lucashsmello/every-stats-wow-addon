@@ -134,6 +134,51 @@ function SelfTest:RunAll()
         if ESFN.DataStore.charDB then ESFN.DataStore.charDB.sessionHistory = origHist end
     end
 
+    -- 9. ProfileManager preset backup, undo, and ApplyPresetAsNew
+    if ESFN.ProfileManager and ESFN.DataStore and ESFN.DataStore.globalDB then
+        local pm = ESFN.ProfileManager
+        local db = ESFN.DataStore.globalDB
+        local origProfileName = pm.activeProfileName
+        local origBackup = db.lastBackup
+
+        local testName = "__SelfTestProfile"
+        pm:CreateProfile(testName)
+        pm.profile.panels["panel_top_bar"].name = "Custom Test Bar"
+
+        pm:ApplyPreset("Gatherer")
+        check("ApplyPreset saves undo backup", pm:CanUndoProfileChange() == true)
+        check("ApplyPreset updates active profile", pm.profile.panels["panel_top_bar"].name == "Gatherer Bar")
+
+        local undoOk, restoredName = pm:UndoProfileChange()
+        check("UndoProfileChange succeeds", undoOk == true and restoredName == testName)
+        check("UndoProfileChange restores previous panel name", pm.profile.panels["panel_top_bar"].name == "Custom Test Bar")
+        check("UndoProfileChange clears backup", pm:CanUndoProfileChange() == false)
+
+        local newPresetName = pm:ApplyPresetAsNew("PvP Hunter")
+        check("ApplyPresetAsNew creates and switches profile", pm.activeProfileName == newPresetName and newPresetName ~= testName)
+        check("ApplyPresetAsNew leaves previous profile intact", db.profiles[testName].panels["panel_top_bar"].name == "Custom Test Bar")
+
+        local renamedName = "__SelfTestRenamed"
+        pm:SwitchProfile(testName)
+        local renameOk = pm:RenameProfile(testName, renamedName)
+        check("RenameProfile succeeds and updates activeProfileName", renameOk == true and pm.activeProfileName == renamedName)
+        check("RenameProfile removes old key", db.profiles[testName] == nil and db.profiles[renamedName] ~= nil)
+
+        local defaultRenameOk = pm:RenameProfile("Default", "Nope")
+        check("RenameProfile protects Default", defaultRenameOk == false)
+
+        check("ValidateImport rejects invalid string", pm:ValidateImport("not-valid") == false)
+        local expStr = pm:ExportActiveProfile()
+        check("ValidateImport accepts valid exported profile", pm:ValidateImport(expStr) == true)
+
+        pm:DeleteProfile(newPresetName)
+        pm:DeleteProfile(renamedName)
+        if origProfileName and db.profiles[origProfileName] then
+            pm:SwitchProfile(origProfileName)
+        end
+        db.lastBackup = origBackup
+    end
+
     local summary = string.format("SelfTest complete: |cff00ff00%d passed|r, |cffff4444%d failed|r.", passed, failed)
     if ESFN.Print then ESFN:Print(summary) else print(summary) end
     for i = 1, #failures do
