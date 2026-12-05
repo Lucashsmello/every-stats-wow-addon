@@ -15,27 +15,8 @@ local function nextInCycle(list, cur)
     return list[1]
 end
 
-local function makeBtn(parent, label, w, h, onClick)
-    local b = ESFN.CreateBackdropFrame("Button", nil, parent)
-    b:SetSize(w, h)
-    if b.SetBackdrop then
-        b:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
-        b:SetBackdropColor(0.12, 0.14, 0.20, 0.95)
-        b:SetBackdropBorderColor(0.28, 0.35, 0.45, 0.9)
-    end
-    b.fs = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    b.fs:SetPoint("CENTER")
-    b.fs:SetText(label)
-    b:SetScript("OnClick", onClick)
-    b:SetScript("OnEnter", function(self)
-        if self.IsEnabled and not self:IsEnabled() then return end
-        if self.SetBackdropBorderColor then self:SetBackdropBorderColor(0, 0.85, 1, 1) end
-    end)
-    b:SetScript("OnLeave", function(self)
-        if self.IsEnabled and not self:IsEnabled() then return end
-        if self.SetBackdropBorderColor then self:SetBackdropBorderColor(0.28, 0.35, 0.45, 0.9) end
-    end)
-    return b
+local function makeBtn(parent, label, w, h, onClick, opts)
+    return ESFN.CreateStyledButton(parent, label, w, h, onClick, opts)
 end
 
 function OptionsFrame:Init()
@@ -85,13 +66,15 @@ function OptionsFrame:RegisterBlizzardSettings()
         db.minimap = db.minimap or { hide = false, angle = 220 }
         db.minimap.hide = not db.minimap.hide
         self:UpdateMinimapButton()
-        btn.fs:SetText("Minimap Button: " .. (db.minimap.hide and "|cffff4444OFF|r" or "|cff00ff00ON|r"))
+        btn.fs:SetText("Minimap Button: " .. (db.minimap.hide and "OFF" or "ON"))
+        ESFN.SetButtonStyle(btn, db.minimap.hide and "negative" or "positive")
     end)
     mmBtn:SetPoint("LEFT", lockBtn, "RIGHT", 12, 0)
     panel:SetScript("OnShow", function()
         local db = ESFN.DataStore and ESFN.DataStore.globalDB
         local hidden = db and db.minimap and db.minimap.hide
-        mmBtn.fs:SetText("Minimap Button: " .. (hidden and "|cffff4444OFF|r" or "|cff00ff00ON|r"))
+        mmBtn.fs:SetText("Minimap Button: " .. (hidden and "OFF" or "ON"))
+        ESFN.SetButtonStyle(mmBtn, hidden and "negative" or "positive")
     end)
 
     local hint = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
@@ -378,7 +361,11 @@ function OptionsFrame:CreateFrame()
     -- Middle column: Selected Panel Settings & Active Metrics
     local mHdr = panelsView:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     mHdr:SetPoint("TOPLEFT", 206, -96)
+    mHdr:SetWidth(300)
+    mHdr:SetJustifyH("LEFT")
+    if mHdr.SetWordWrap then mHdr:SetWordWrap(false) end
     mHdr:SetText("Selected Panel & Placed Metrics")
+    f.mHdr = mHdr
 
     f.panelControls = CreateFrame("Frame", nil, panelsView)
     f.panelControls:SetPoint("TOPLEFT", 206, -116)
@@ -403,7 +390,7 @@ function OptionsFrame:CreateFrame()
 
     f.delPanelBtn = makeBtn(f.panelControls, "Delete", 54, 20, function()
         self:PromptDeletePanel(self.selectedPanelId)
-    end)
+    end, { style = "danger" })
     f.delPanelBtn:SetPoint("LEFT", f.renamePanelBtn, "RIGHT", 4, 0)
 
     f.visBtn = makeBtn(f.panelControls, "Vis: ALWAYS", 110, 20, function()
@@ -490,6 +477,14 @@ function OptionsFrame:CreateFrame()
     f.slotContainer:SetSize(294, 344)
     slotScroll:SetScrollChild(f.slotContainer)
     f.slotRows = {}
+
+    f.emptySlotsHint = f.slotContainer:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    f.emptySlotsHint:SetPoint("TOPLEFT", 8, -18)
+    f.emptySlotsHint:SetPoint("TOPRIGHT", -8, -18)
+    f.emptySlotsHint:SetJustifyH("CENTER")
+    f.emptySlotsHint:SetTextColor(0.58, 0.65, 0.74, 1)
+    f.emptySlotsHint:SetWordWrap(true)
+    f.emptySlotsHint:Hide()
 
     -- Right column: Metric Picker (click to add to selected panel)
     local aHdr = panelsView:CreateFontString(nil, "OVERLAY", "GameFontNormal")
@@ -704,6 +699,9 @@ function OptionsFrame:CreateFrame()
         if f.confirmModal then f.confirmModal:Hide() end
         if f.profileMenu then f.profileMenu:Hide() end
         self:HidePanelContextMenu()
+        if ESFN.PanelManager and ESFN.PanelManager.UpdateSelectionHighlights then
+            ESFN.PanelManager:UpdateSelectionHighlights()
+        end
     end)
 
     f:Hide()
@@ -750,10 +748,7 @@ function OptionsFrame:ShowPresetConfirmModal(presetName)
                 ESFN:Print(string.format(ESFN.L["PRESET_CREATED_MSG"], tostring(createdName), tostring(pName)))
                 self:Refresh()
             end
-        end)
-        if box.newBtn.SetBackdropBorderColor then
-            box.newBtn:SetBackdropBorderColor(0, 0.85, 1, 1)
-        end
+        end, { style = "primary" })
         box.newBtn:SetPoint("BOTTOMLEFT", 16, 14)
 
         box.overwriteBtn = makeBtn(box, ESFN.L["PRESET_BTN_OVERWRITE"], 135, 24, function()
@@ -766,10 +761,7 @@ function OptionsFrame:ShowPresetConfirmModal(presetName)
                 ESFN:Print(string.format(ESFN.L["PRESET_APPLIED_MSG"], tostring(pName), tostring(activeName)))
                 self:Refresh()
             end
-        end)
-        if box.overwriteBtn.SetBackdropBorderColor then
-            box.overwriteBtn:SetBackdropBorderColor(0.85, 0.3, 0.25, 0.95)
-        end
+        end, { style = "danger" })
         box.overwriteBtn:SetPoint("LEFT", box.newBtn, "RIGHT", 10, 0)
 
         box.cancelBtn = makeBtn(box, ESFN.L["PRESET_BTN_CANCEL"], 80, 24, function()
@@ -871,13 +863,7 @@ function OptionsFrame:ShowConfirmModal(opts)
             box:SetBackdropBorderColor(0.18, 0.55, 0.78, 0.95)
         end
     end
-    if box.confirmBtn.SetBackdropBorderColor then
-        if opts.isDestructive then
-            box.confirmBtn:SetBackdropBorderColor(0.85, 0.3, 0.25, 0.95)
-        else
-            box.confirmBtn:SetBackdropBorderColor(0, 0.85, 1, 1)
-        end
-    end
+    ESFN.SetButtonStyle(box.confirmBtn, opts.isDestructive and "danger" or "primary")
 
     if opts.hasInput then
         box:SetHeight(170)
@@ -938,6 +924,13 @@ end
 
 function OptionsFrame:IsPanelsEditOpen()
     return self.frame ~= nil and self.frame:IsShown() and self.activeTab == "panels"
+end
+
+function OptionsFrame:GetHighlightedPanelId()
+    if self:IsPanelsEditOpen() then
+        return self.selectedPanelId
+    end
+    return nil
 end
 
 function OptionsFrame:HidePanelContextMenu()
@@ -1035,11 +1028,8 @@ function OptionsFrame:ShowPanelContextMenu(panelId, anchorBtn)
             local targetId = m._panelId
             self:HidePanelContextMenu()
             self:PromptDeletePanel(targetId)
-        end)
+        end, { style = "danger" })
         m.deleteBtn:SetPoint("TOPLEFT", 8, -118)
-        if m.deleteBtn.SetBackdropBorderColor then
-            m.deleteBtn:SetBackdropBorderColor(0.85, 0.3, 0.25, 0.95)
-        end
 
         m:Hide()
         f.panelContextMenu = m
@@ -1173,7 +1163,7 @@ function OptionsFrame:RefreshProfileMenu()
     for i, name in ipairs(names) do
         local b = m.profileBtns[i]
         if not b then
-            b = makeBtn(m, "", 194, 20, nil)
+            b = makeBtn(m, "", 194, 20, nil, { accentBar = true, align = "LEFT" })
             b:SetScript("OnClick", function(btn)
                 pm:SwitchProfile(btn._profileName)
                 self.selectedPanelId = nil
@@ -1186,14 +1176,8 @@ function OptionsFrame:RefreshProfileMenu()
         b:ClearAllPoints()
         b:SetPoint("TOPLEFT", 8, y)
         local isActive = (name == cur)
-        b.fs:SetText((isActive and "|cff00d4ff> |r" or "  ") .. name)
-        if b.SetBackdropBorderColor then
-            if isActive then
-                b:SetBackdropBorderColor(0, 0.85, 1, 1)
-            else
-                b:SetBackdropBorderColor(0.28, 0.35, 0.45, 0.9)
-            end
-        end
+        b.fs:SetText(name)
+        ESFN.SetButtonStyle(b, isActive and "selected" or "default")
         b:Show()
         y = y - 23
     end
@@ -1206,26 +1190,13 @@ function OptionsFrame:RefreshProfileMenu()
     local canModify = (cur ~= "Default")
     m.renameBtn:ClearAllPoints()
     m.renameBtn:SetPoint("TOPLEFT", 8, y)
-    if canModify then
-        if m.renameBtn.Enable then m.renameBtn:Enable() end
-        m.renameBtn:SetAlpha(1.0)
-    else
-        if m.renameBtn.Disable then m.renameBtn:Disable() end
-        m.renameBtn:SetAlpha(0.35)
-    end
+    ESFN.SetButtonEnabled(m.renameBtn, canModify, 0.35)
     y = y - 23
 
     m.deleteBtn:ClearAllPoints()
     m.deleteBtn:SetPoint("TOPLEFT", 8, y)
-    if canModify then
-        if m.deleteBtn.Enable then m.deleteBtn:Enable() end
-        m.deleteBtn:SetAlpha(1.0)
-        if m.deleteBtn.SetBackdropBorderColor then m.deleteBtn:SetBackdropBorderColor(0.85, 0.3, 0.25, 0.95) end
-    else
-        if m.deleteBtn.Disable then m.deleteBtn:Disable() end
-        m.deleteBtn:SetAlpha(0.35)
-        if m.deleteBtn.SetBackdropBorderColor then m.deleteBtn:SetBackdropBorderColor(0.28, 0.35, 0.45, 0.9) end
-    end
+    ESFN.SetButtonStyle(m.deleteBtn, canModify and "danger" or "default")
+    ESFN.SetButtonEnabled(m.deleteBtn, canModify, 0.35)
     y = y - 28
 
     m:SetHeight(-y)
@@ -1253,43 +1224,33 @@ function OptionsFrame:Refresh()
     local isEngine = (self.activeTab == "engine")
     if f.panelsView then f.panelsView:SetShown(not isEngine) end
     if f.engineView then f.engineView:SetShown(isEngine) end
-    if f.tabPanelsBtn and f.tabPanelsBtn.SetBackdropBorderColor then
-        if not isEngine then f.tabPanelsBtn:SetBackdropBorderColor(0, 0.85, 1, 1) else f.tabPanelsBtn:SetBackdropBorderColor(0.28, 0.35, 0.45, 0.9) end
-    end
-    if f.tabEngineBtn and f.tabEngineBtn.SetBackdropBorderColor then
-        if isEngine then f.tabEngineBtn:SetBackdropBorderColor(0, 0.85, 1, 1) else f.tabEngineBtn:SetBackdropBorderColor(0.28, 0.35, 0.45, 0.9) end
-    end
+    ESFN.SetButtonStyle(f.tabPanelsBtn, (not isEngine) and "selected" or "default")
+    ESFN.SetButtonStyle(f.tabEngineBtn, isEngine and "selected" or "default")
     if isEngine and f.profileMenu then f.profileMenu:Hide() end
     if isEngine then self:HidePanelContextMenu() end
 
-    f.lockBtn.fs:SetText(pm:IsLocked() and "Unlock HUD (Edit Mode)" or "Lock HUD")
-    f.ciToggleBtn.fs:SetText("Global CI: " .. (pm:GetShowCI() and "ON" or "OFF"))
+    local isLocked = pm:IsLocked()
+    f.lockBtn.fs:SetText(isLocked and "Unlock HUD (Edit Mode)" or "Lock HUD (Edit Mode ON)")
+    ESFN.SetButtonStyle(f.lockBtn, isLocked and "default" or "selected_gold")
+
+    local showCI = pm:GetShowCI()
+    f.ciToggleBtn.fs:SetText("Global CI: " .. (showCI and "ON" or "OFF"))
+    ESFN.SetButtonStyle(f.ciToggleBtn, showCI and "positive" or "negative")
     f.ciLevelBtn.fs:SetText("Level: " .. pm:GetCILevel() .. "%")
     if f.profBtn then
         f.profBtn.fs:SetText("Profile: " .. tostring(pm.activeProfileName or "Default") .. " v")
     end
     if f.undoBtn then
         local canUndo = pm:CanUndoProfileChange()
-        if canUndo then
-            if f.undoBtn.Enable then f.undoBtn:Enable() end
-            f.undoBtn:SetAlpha(1.0)
-            f.undoBtn.fs:SetText("|cffffd100Undo|r")
-            if f.undoBtn.SetBackdropBorderColor then
-                f.undoBtn:SetBackdropBorderColor(1.0, 0.82, 0.0, 0.95)
-            end
-        else
-            if f.undoBtn.Disable then f.undoBtn:Disable() end
-            f.undoBtn:SetAlpha(0.35)
-            f.undoBtn.fs:SetText("Undo")
-            if f.undoBtn.SetBackdropBorderColor then
-                f.undoBtn:SetBackdropBorderColor(0.28, 0.35, 0.45, 0.9)
-            end
-        end
+        f.undoBtn.fs:SetText("Undo")
+        ESFN.SetButtonStyle(f.undoBtn, canUndo and "selected_gold" or "default")
+        ESFN.SetButtonEnabled(f.undoBtn, canUndo, 0.35)
     end
     if f.bootToggleBtn then
         local b = pm:GetBootstrapConfig()
         local on = b.enabled and true or false
-        f.bootToggleBtn.fs:SetText("Bootstrap: " .. (on and "|cff00ff00ON|r" or "|cffff4444OFF|r"))
+        f.bootToggleBtn.fs:SetText("Bootstrap: " .. (on and "ON" or "OFF"))
+        ESFN.SetButtonStyle(f.bootToggleBtn, on and "positive" or "negative")
         f.bootBLabel:SetText("B=" .. tostring(b.resamples or 400))
         f.bootTTLLabel:SetText(string.format("%.1fs", b.cacheTTL or 1.5))
         f.bootBLabel:SetAlpha(on and 1.0 or 0.4)
@@ -1297,29 +1258,12 @@ function OptionsFrame:Refresh()
 
         local subBtns = { f.bootLowBtn, f.bootMedBtn, f.bootHighBtn, f.bootBMinus, f.bootBPlus, f.bootTtlMinus, f.bootTtlPlus }
         for _, btn in ipairs(subBtns) do
-            if btn then
-                if on then
-                    if btn.Enable then btn:Enable() end
-                    btn:SetAlpha(1.0)
-                else
-                    if btn.Disable then btn:Disable() end
-                    btn:SetAlpha(0.4)
-                end
-            end
+            ESFN.SetButtonEnabled(btn, on, 0.4)
         end
 
-        local function markPreset(btn, key)
-            if btn and btn.SetBackdropBorderColor then
-                if on and b.preset == key then
-                    btn:SetBackdropBorderColor(0, 0.85, 1, 1)
-                else
-                    btn:SetBackdropBorderColor(0.28, 0.35, 0.45, 0.9)
-                end
-            end
-        end
-        markPreset(f.bootLowBtn, "LOW")
-        markPreset(f.bootMedBtn, "MEDIUM")
-        markPreset(f.bootHighBtn, "HIGH")
+        ESFN.SetButtonStyle(f.bootLowBtn, (on and b.preset == "LOW") and "selected" or "default")
+        ESFN.SetButtonStyle(f.bootMedBtn, (on and b.preset == "MEDIUM") and "selected" or "default")
+        ESFN.SetButtonStyle(f.bootHighBtn, (on and b.preset == "HIGH") and "selected" or "default")
     end
 
     -- Populate Panel List
@@ -1333,7 +1277,7 @@ function OptionsFrame:Refresh()
         local cfg = profile.panels[id]
         local b = f.panelRowBtns[i]
         if not b then
-            b = makeBtn(f.panelListContainer, "", 158, 22, nil)
+            b = makeBtn(f.panelListContainer, "", 158, 22, nil, { accentBar = true, align = "LEFT" })
             b:SetPoint("TOPLEFT", 0, -(i - 1) * 25)
             b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
             b:SetScript("OnClick", function(btn, mouseBtn)
@@ -1362,10 +1306,10 @@ function OptionsFrame:Refresh()
         end
         b._panelId = id
         b._panelName = cfg.name or id
-        b.fs:SetText((cfg.enabled and "|cff00ff00[ON]|r " or "|cff666666[OFF]|r ") .. (cfg.name or id))
-        if b.SetBackdropBorderColor then
-            b:SetBackdropBorderColor(id == self.selectedPanelId and 0 or 0.28, id == self.selectedPanelId and 0.85 or 0.35, id == self.selectedPanelId and 1 or 0.45, 1)
-        end
+        local isSelected = (id == self.selectedPanelId)
+        local badge = cfg.enabled and "|cff00ff00[ON]|r " or "|cff777777[OFF]|r "
+        b.fs:SetText(badge .. (cfg.name or id))
+        ESFN.SetButtonStyle(b, isSelected and "selected" or "default")
         b:Show()
     end
 
@@ -1373,19 +1317,27 @@ function OptionsFrame:Refresh()
     for _, row in ipairs(f.slotRows) do row:Hide() end
     local placedIds = {}
     local hasPanel = (selPanel ~= nil)
-    for _, ctrlBtn in ipairs({ f.renamePanelBtn, f.delPanelBtn }) do
-        if ctrlBtn then
-            if hasPanel then
-                if ctrlBtn.Enable then ctrlBtn:Enable() end
-                ctrlBtn:SetAlpha(1.0)
-            else
-                if ctrlBtn.Disable then ctrlBtn:Disable() end
-                ctrlBtn:SetAlpha(0.35)
-            end
+    if f.mHdr then
+        if hasPanel then
+            f.mHdr:SetText("Editing: |cff00d4ff" .. tostring(selPanel.name or self.selectedPanelId) .. "|r")
+        else
+            f.mHdr:SetText("No Panel Selected")
         end
+    end
+    for _, ctrlBtn in ipairs({
+        f.enableBtn, f.layoutBtn, f.renamePanelBtn, f.delPanelBtn,
+        f.visBtn, f.bgBtn, f.fontMinusBtn, f.fontPlusBtn,
+        f.scaleMinusBtn, f.scalePlusBtn, f.fontFamilyBtn, f.gridColsBtn,
+    }) do
+        ESFN.SetButtonEnabled(ctrlBtn, hasPanel, 0.35)
+    end
+    ESFN.SetButtonStyle(f.delPanelBtn, hasPanel and "danger" or "default")
+    if not hasPanel then
+        ESFN.SetButtonStyle(f.enableBtn, "default")
     end
     if selPanel then
         f.enableBtn.fs:SetText(selPanel.enabled and "Enabled" or "Disabled")
+        ESFN.SetButtonStyle(f.enableBtn, selPanel.enabled and "positive" or "negative")
         f.layoutBtn.fs:SetText(selPanel.layout or "HORIZONTAL")
         f.visBtn.fs:SetText("Vis: " .. (selPanel.visibility and selPanel.visibility.mode or "ALWAYS"))
         local bgA = selPanel.style and selPanel.style.bgColor and selPanel.style.bgColor[4] or 0
@@ -1396,13 +1348,7 @@ function OptionsFrame:Refresh()
         if f.gridColsBtn then
             local isGrid = (selPanel.layout == "GRID")
             f.gridColsBtn.fs:SetText("Cols: " .. tostring(selPanel.gridCols or 2))
-            if isGrid then
-                if f.gridColsBtn.Enable then f.gridColsBtn:Enable() end
-                f.gridColsBtn:SetAlpha(1.0)
-            else
-                if f.gridColsBtn.Disable then f.gridColsBtn:Disable() end
-                f.gridColsBtn:SetAlpha(0.35)
-            end
+            ESFN.SetButtonEnabled(f.gridColsBtn, isGrid, 0.35)
         end
         if f.scaleLbl then
             local sc = (selPanel.style and selPanel.style.scale) or 1.0
@@ -1490,7 +1436,7 @@ function OptionsFrame:Refresh()
                         ESFN.ProfileManager:NotifyChange()
                         self:Refresh()
                     end
-                end)
+                end, { style = "danger" })
                 row.delBtn:SetPoint("LEFT", row.barBtn, "RIGHT", 2, 0)
                 f.slotRows[i] = row
             end
@@ -1500,12 +1446,28 @@ function OptionsFrame:Refresh()
             local def = ESFN.Metrics:Get(slot.id)
             row.lbl:SetText(def and def.name or slot.id)
             row.tfBtn.fs:SetText(slot.timeframe or "session")
-            row.ciBtn.fs:SetText("CI:" .. (slot.showCI or "inh"):sub(1, 3))
-            row.spBtn.fs:SetText(slot.showSparkline and "|cff00ff00Spk|r" or "|cff666666Spk|r")
-            row.barBtn.fs:SetText(slot.showBar and "|cff00ff00Bar|r" or "|cff666666Bar|r")
-            row.upBtn:SetAlpha(i > 1 and 1.0 or 0.3)
-            row.dnBtn:SetAlpha(i < #metrics and 1.0 or 0.3)
+            local ciMode = slot.showCI or "inherit"
+            row.ciBtn.fs:SetText("CI:" .. ciMode:sub(1, 3))
+            ESFN.SetButtonStyle(row.ciBtn, ciMode == "on" and "positive" or (ciMode == "off" and "negative" or "default"))
+            row.spBtn.fs:SetText("Spk")
+            ESFN.SetButtonStyle(row.spBtn, slot.showSparkline and "positive" or "default")
+            row.barBtn.fs:SetText("Bar")
+            ESFN.SetButtonStyle(row.barBtn, slot.showBar and "positive" or "default")
+            ESFN.SetButtonEnabled(row.upBtn, i > 1, 0.3)
+            ESFN.SetButtonEnabled(row.dnBtn, i < #metrics, 0.3)
             row:Show()
+        end
+    end
+
+    if f.emptySlotsHint then
+        if not hasPanel then
+            f.emptySlotsHint:SetText("No panels in this profile.\nClick '+ New Panel' above to create one.")
+            f.emptySlotsHint:Show()
+        elseif #(selPanel.metrics or {}) == 0 then
+            f.emptySlotsHint:SetText("No metrics placed in this panel yet.\nClick any metric on the right to add it.")
+            f.emptySlotsHint:Show()
+        else
+            f.emptySlotsHint:Hide()
         end
     end
 
@@ -1520,13 +1482,7 @@ function OptionsFrame:Refresh()
 
     -- Category button highlight
     for cat, cb in pairs(f.catBtns) do
-        if cb.SetBackdropBorderColor then
-            if query == "" and cat == self.selectedCategory then
-                cb:SetBackdropBorderColor(0, 0.85, 1, 1)
-            else
-                cb:SetBackdropBorderColor(0.28, 0.35, 0.45, 0.9)
-            end
-        end
+        ESFN.SetButtonStyle(cb, (query == "" and cat == self.selectedCategory) and "selected" or "default")
     end
 
     -- Metric Picker by Category or Search
@@ -1548,7 +1504,7 @@ function OptionsFrame:Refresh()
     for i, def in ipairs(list) do
         local b = f.pickerBtns[i]
         if not b then
-            b = makeBtn(f.pickerChild, "", 240, 20, nil)
+            b = makeBtn(f.pickerChild, "", 240, 20, nil, { align = "LEFT" })
             b:SetPoint("TOPLEFT", 0, -(i - 1) * 22)
             b:SetScript("OnClick", function(btn)
                 local d = btn._def
@@ -1584,16 +1540,23 @@ function OptionsFrame:Refresh()
             f.pickerBtns[i] = b
         end
         b._def = def
+        local isPlaced = placedIds[def.id] == true
         local suffix = ""
         if def.supportsCI then suffix = suffix .. " |cff00d4ff[CI]|r" end
-        if placedIds[def.id] then suffix = suffix .. " |cff888888[Added]|r" end
-        b.fs:SetText("+ " .. def.name .. suffix)
+        if isPlaced then suffix = suffix .. " |cff44dd88[Added]|r" end
+        b.fs:SetText((isPlaced and "  " or "+ ") .. def.name .. suffix)
+        ESFN.SetButtonStyle(b, isPlaced and "added" or "default")
         b:Show()
+    end
+
+    if ESFN.PanelManager and ESFN.PanelManager.UpdateSelectionHighlights then
+        ESFN.PanelManager:UpdateSelectionHighlights()
     end
 end
 
 function OptionsFrame:OpenToPanel(panelId)
     local f = self:CreateFrame()
+    self.activeTab = "panels"
     self.selectedPanelId = panelId
     f:Show()
     self:Refresh()

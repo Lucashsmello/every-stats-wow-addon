@@ -59,6 +59,220 @@ function ESFN.CreateBackdropFrame(frameType, name, parent)
     return CreateFrame(frameType or "Frame", name, parent or UIParent, template)
 end
 
+ESFN.BUTTON_STYLES = {
+    default = {
+        bg = { 0.12, 0.14, 0.20, 0.95 },
+        border = { 0.28, 0.35, 0.45, 0.90 },
+        hoverBg = { 0.17, 0.21, 0.30, 0.98 },
+        hoverBorder = { 0.00, 0.85, 1.00, 1.00 },
+        pressBg = { 0.08, 0.11, 0.17, 1.00 },
+        text = { 0.90, 0.92, 0.96, 1.00 },
+    },
+    selected = {
+        bg = { 0.07, 0.22, 0.32, 0.98 },
+        border = { 0.00, 0.85, 1.00, 1.00 },
+        hoverBg = { 0.10, 0.28, 0.40, 1.00 },
+        hoverBorder = { 0.28, 0.94, 1.00, 1.00 },
+        pressBg = { 0.05, 0.18, 0.26, 1.00 },
+        text = { 1.00, 1.00, 1.00, 1.00 },
+        accent = { 0.00, 0.88, 1.00, 1.00 },
+    },
+    selected_gold = {
+        bg = { 0.26, 0.20, 0.06, 0.98 },
+        border = { 1.00, 0.82, 0.20, 1.00 },
+        hoverBg = { 0.33, 0.26, 0.09, 1.00 },
+        hoverBorder = { 1.00, 0.90, 0.40, 1.00 },
+        pressBg = { 0.20, 0.15, 0.04, 1.00 },
+        text = { 1.00, 0.92, 0.65, 1.00 },
+        accent = { 1.00, 0.82, 0.20, 1.00 },
+    },
+    positive = {
+        bg = { 0.07, 0.22, 0.14, 0.96 },
+        border = { 0.18, 0.78, 0.42, 0.95 },
+        hoverBg = { 0.10, 0.28, 0.18, 1.00 },
+        hoverBorder = { 0.30, 0.95, 0.55, 1.00 },
+        pressBg = { 0.05, 0.17, 0.11, 1.00 },
+        text = { 0.65, 1.00, 0.75, 1.00 },
+    },
+    negative = {
+        bg = { 0.22, 0.09, 0.10, 0.95 },
+        border = { 0.72, 0.28, 0.28, 0.90 },
+        hoverBg = { 0.29, 0.12, 0.13, 0.98 },
+        hoverBorder = { 0.95, 0.40, 0.40, 1.00 },
+        pressBg = { 0.17, 0.07, 0.08, 1.00 },
+        text = { 1.00, 0.68, 0.68, 1.00 },
+    },
+    danger = {
+        bg = { 0.22, 0.08, 0.09, 0.95 },
+        border = { 0.85, 0.30, 0.25, 0.95 },
+        hoverBg = { 0.32, 0.11, 0.12, 1.00 },
+        hoverBorder = { 1.00, 0.42, 0.36, 1.00 },
+        pressBg = { 0.16, 0.06, 0.07, 1.00 },
+        text = { 1.00, 0.78, 0.76, 1.00 },
+    },
+    added = {
+        bg = { 0.09, 0.16, 0.14, 0.92 },
+        border = { 0.22, 0.46, 0.36, 0.85 },
+        hoverBg = { 0.13, 0.23, 0.20, 0.98 },
+        hoverBorder = { 0.25, 0.85, 0.58, 1.00 },
+        pressBg = { 0.07, 0.13, 0.11, 1.00 },
+        text = { 0.78, 0.92, 0.85, 1.00 },
+    },
+    primary = {
+        bg = { 0.08, 0.20, 0.28, 0.96 },
+        border = { 0.00, 0.85, 1.00, 1.00 },
+        hoverBg = { 0.12, 0.27, 0.37, 1.00 },
+        hoverBorder = { 0.30, 0.95, 1.00, 1.00 },
+        pressBg = { 0.06, 0.15, 0.22, 1.00 },
+        text = { 1.00, 1.00, 1.00, 1.00 },
+    },
+}
+
+function ESFN.ApplyButtonVisuals(btn)
+    if not btn then return end
+    local st = ESFN.BUTTON_STYLES[btn._styleName or "default"] or ESFN.BUTTON_STYLES.default
+    local disabled = (btn.IsEnabled and not btn:IsEnabled()) or false
+    local bg = st.bg
+    local bc = st.border
+    if not disabled then
+        if btn._isPressed then
+            bg = st.pressBg or st.bg
+            bc = st.hoverBorder or st.border
+        elseif btn._isHovered then
+            bg = st.hoverBg or st.bg
+            bc = st.hoverBorder or st.border
+        end
+    end
+    if btn.SetBackdropColor and bg then
+        btn:SetBackdropColor(bg[1], bg[2], bg[3], bg[4])
+    end
+    if btn.SetBackdropBorderColor and bc then
+        btn:SetBackdropBorderColor(bc[1], bc[2], bc[3], bc[4])
+    end
+    if btn.fs and btn.fs.SetTextColor and st.text then
+        btn.fs:SetTextColor(st.text[1], st.text[2], st.text[3], st.text[4])
+    end
+    if btn._accentBar then
+        if st.accent and btn._showAccentBar then
+            btn._accentBar:SetColorTexture(st.accent[1], st.accent[2], st.accent[3], st.accent[4])
+            btn._accentBar:Show()
+        else
+            btn._accentBar:Hide()
+        end
+    end
+end
+
+function ESFN.SetButtonStyle(btn, styleName)
+    if not btn then return end
+    btn._styleName = styleName or "default"
+    ESFN.ApplyButtonVisuals(btn)
+end
+
+function ESFN.SetButtonEnabled(btn, enabled, disabledAlpha)
+    if not btn then return end
+    if enabled then
+        if btn.Enable then btn:Enable() end
+        btn:SetAlpha(1.0)
+    else
+        btn._isHovered = false
+        btn._isPressed = false
+        if btn.Disable then btn:Disable() end
+        btn:SetAlpha(disabledAlpha or 0.35)
+    end
+    ESFN.ApplyButtonVisuals(btn)
+end
+
+function ESFN.CreateStyledButton(parent, label, w, h, onClick, opts)
+    opts = opts or {}
+    local b = ESFN.CreateBackdropFrame("Button", nil, parent)
+    b:SetSize(w, h)
+    b._styleName = opts.style or "default"
+    b._isHovered = false
+    b._isPressed = false
+    b._showAccentBar = opts.accentBar == true
+
+    if b.SetBackdrop then
+        b:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
+    end
+
+    if b._showAccentBar then
+        local bar = b:CreateTexture(nil, "ARTWORK")
+        bar:SetWidth(3)
+        bar:SetPoint("TOPLEFT", b, "TOPLEFT", 1, -1)
+        bar:SetPoint("BOTTOMLEFT", b, "BOTTOMLEFT", 1, 1)
+        bar:Hide()
+        b._accentBar = bar
+    end
+
+    b.fs = b:CreateFontString(nil, "OVERLAY", opts.font or "GameFontNormalSmall")
+    local align = opts.align or "CENTER"
+    local padLeft = opts.padLeft or (b._showAccentBar and 8 or 6)
+    b._textAlign = align
+    b._textPadLeft = padLeft
+    if align == "LEFT" then
+        b.fs:SetPoint("LEFT", b, "LEFT", padLeft, 0)
+        b.fs:SetPoint("RIGHT", b, "RIGHT", -6, 0)
+        b.fs:SetJustifyH("LEFT")
+        if b.fs.SetWordWrap then b.fs:SetWordWrap(false) end
+    else
+        b.fs:SetPoint("CENTER", b, "CENTER", 0, 0)
+    end
+    b.fs:SetText(label or "")
+
+    if onClick then
+        b:SetScript("OnClick", onClick)
+    end
+    b:SetScript("OnEnter", function(self)
+        if self.IsEnabled and not self:IsEnabled() then return end
+        self._isHovered = true
+        ESFN.ApplyButtonVisuals(self)
+    end)
+    b:SetScript("OnLeave", function(self)
+        self._isHovered = false
+        self._isPressed = false
+        if self.fs then
+            self.fs:ClearAllPoints()
+            if self._textAlign == "LEFT" then
+                self.fs:SetPoint("LEFT", self, "LEFT", self._textPadLeft, 0)
+                self.fs:SetPoint("RIGHT", self, "RIGHT", -6, 0)
+            else
+                self.fs:SetPoint("CENTER", self, "CENTER", 0, 0)
+            end
+        end
+        ESFN.ApplyButtonVisuals(self)
+    end)
+    b:SetScript("OnMouseDown", function(self)
+        if self.IsEnabled and not self:IsEnabled() then return end
+        self._isPressed = true
+        if self.fs then
+            self.fs:ClearAllPoints()
+            if self._textAlign == "LEFT" then
+                self.fs:SetPoint("LEFT", self, "LEFT", self._textPadLeft, -1)
+                self.fs:SetPoint("RIGHT", self, "RIGHT", -6, -1)
+            else
+                self.fs:SetPoint("CENTER", self, "CENTER", 0, -1)
+            end
+        end
+        ESFN.ApplyButtonVisuals(self)
+    end)
+    b:SetScript("OnMouseUp", function(self)
+        self._isPressed = false
+        if self.fs then
+            self.fs:ClearAllPoints()
+            if self._textAlign == "LEFT" then
+                self.fs:SetPoint("LEFT", self, "LEFT", self._textPadLeft, 0)
+                self.fs:SetPoint("RIGHT", self, "RIGHT", -6, 0)
+            else
+                self.fs:SetPoint("CENTER", self, "CENTER", 0, 0)
+            end
+        end
+        ESFN.ApplyButtonVisuals(self)
+    end)
+
+    ESFN.ApplyButtonVisuals(b)
+    return b
+end
+
 -- Soft LibSharedMedia-3.0 detection (zero required dependencies)
 ESFN.LSM = nil
 function ESFN:DetectLSM()

@@ -27,27 +27,8 @@ local function styleDarkPanel(f)
     end
 end
 
-local function makeButton(parent, label, w, h, onClick)
-    local b = ESFN.CreateBackdropFrame("Button", nil, parent)
-    b:SetSize(w, h)
-    if b.SetBackdrop then
-        b:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
-        b:SetBackdropColor(0.12, 0.14, 0.20, 0.95)
-        b:SetBackdropBorderColor(0.28, 0.35, 0.45, 0.9)
-    end
-    b.fs = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    b.fs:SetPoint("CENTER")
-    b.fs:SetText(label)
-    b:SetScript("OnClick", onClick)
-    b:SetScript("OnEnter", function(self)
-        if self.IsEnabled and not self:IsEnabled() then return end
-        if self.SetBackdropBorderColor then self:SetBackdropBorderColor(0, 0.85, 1, 1) end
-    end)
-    b:SetScript("OnLeave", function(self)
-        if self.IsEnabled and not self:IsEnabled() then return end
-        if self.SetBackdropBorderColor then self:SetBackdropBorderColor(0.28, 0.35, 0.45, 0.9) end
-    end)
-    return b
+local function makeButton(parent, label, w, h, onClick, opts)
+    return ESFN.CreateStyledButton(parent, label, w, h, onClick, opts)
 end
 
 function Dashboard:Init()
@@ -100,7 +81,7 @@ function Dashboard:CreateFrame()
 
     local resetBtn = makeButton(f, "Reset Session", 92, 22, function()
         self:ShowResetConfirmModal()
-    end)
+    end, { style = "danger" })
     resetBtn:SetPoint("RIGHT", ciBtn, "LEFT", -6, 0)
 
     -- Timeframe bar
@@ -228,10 +209,7 @@ function Dashboard:ShowResetConfirmModal()
             ESFN.DataStore:ResetSession()
             ESFN:Print(ESFN.L["SESSION_RESET_MSG"])
             self:Refresh()
-        end)
-        if confirmBtn.SetBackdropBorderColor then
-            confirmBtn:SetBackdropBorderColor(0.85, 0.3, 0.25, 0.95)
-        end
+        end, { style = "danger" })
         confirmBtn:SetPoint("BOTTOMLEFT", 16, 14)
 
         local cancelBtn = makeButton(box, "Cancel", 80, 24, function()
@@ -296,18 +274,30 @@ function Dashboard:ShowExportModal()
         eb:SetScript("OnEscapePressed", eb.ClearFocus)
         m.eb = eb
 
-        local b1 = makeButton(m, "Chat", 70, 22, function() eb:SetText(self:FormatRecap("chat")); eb:HighlightText(); eb:SetFocus() end)
+        local function selectExportFormat(fmt)
+            self.exportFormat = fmt
+            eb:SetText(self:FormatRecap(fmt))
+            eb:HighlightText()
+            eb:SetFocus()
+            if m.fmtBtns then
+                for k, btn in pairs(m.fmtBtns) do
+                    ESFN.SetButtonStyle(btn, k == fmt and "selected" or "default")
+                end
+            end
+        end
+        m.selectExportFormat = selectExportFormat
+
+        local b1 = makeButton(m, "Chat", 70, 22, function() selectExportFormat("chat") end)
         b1:SetPoint("BOTTOMLEFT", 14, 10)
-        local b2 = makeButton(m, "Markdown", 85, 22, function() eb:SetText(self:FormatRecap("markdown")); eb:HighlightText(); eb:SetFocus() end)
+        local b2 = makeButton(m, "Markdown", 85, 22, function() selectExportFormat("markdown") end)
         b2:SetPoint("LEFT", b1, "RIGHT", 6, 0)
-        local b3 = makeButton(m, "CSV", 65, 22, function() eb:SetText(self:FormatRecap("csv")); eb:HighlightText(); eb:SetFocus() end)
+        local b3 = makeButton(m, "CSV", 65, 22, function() selectExportFormat("csv") end)
         b3:SetPoint("LEFT", b2, "RIGHT", 6, 0)
+        m.fmtBtns = { chat = b1, markdown = b2, csv = b3 }
         self.exportModal = m
     end
     self.exportModal:Show()
-    self.exportModal.eb:SetText(self:FormatRecap("chat"))
-    self.exportModal.eb:HighlightText()
-    self.exportModal.eb:SetFocus()
+    self.exportModal.selectExportFormat(self.exportFormat or "chat")
 end
 
 local function appendLeaderboard(lines, title, mapTable, limit, valueFormatter)
@@ -525,25 +515,16 @@ end
 function Dashboard:Refresh()
     if not self.frame or not self.frame:IsShown() then return end
     local pm = ESFN.ProfileManager
-    self.frame.ciBtn.fs:SetText(string.format("CI: %s (%d%%)", pm:GetShowCI() and "ON" or "OFF", pm:GetCILevel()))
+    local showCI = pm:GetShowCI()
+    self.frame.ciBtn.fs:SetText(string.format("CI: %s (%d%%)", showCI and "ON" or "OFF", pm:GetCILevel()))
+    ESFN.SetButtonStyle(self.frame.ciBtn, showCI and "positive" or "negative")
 
     for id, btn in pairs(self.frame.tabButtons) do
-        if btn.SetBackdropBorderColor then
-            if id == self.activeTab then
-                btn:SetBackdropBorderColor(0, 0.85, 1, 1)
-            else
-                btn:SetBackdropBorderColor(0.28, 0.35, 0.45, 0.9)
-            end
-        end
+        ESFN.SetButtonStyle(btn, id == self.activeTab and "selected" or "default")
     end
+    local effectiveTf = (self.activeTab == "account") and "account" or self.activeTimeframe
     for id, btn in pairs(self.frame.tfButtons) do
-        if btn.SetBackdropBorderColor then
-            if id == self.activeTimeframe then
-                btn:SetBackdropBorderColor(1, 0.82, 0.2, 1)
-            else
-                btn:SetBackdropBorderColor(0.28, 0.35, 0.45, 0.9)
-            end
-        end
+        ESFN.SetButtonStyle(btn, id == effectiveTf and "selected_gold" or "default")
     end
 
     self.frame.bodyText:SetText(self:BuildTabText())

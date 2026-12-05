@@ -18,9 +18,89 @@ function PanelManager:Init()
     end, "PanelManager")
 end
 
-function PanelManager:ShouldShowPanel(panelCfg)
+function PanelManager:ApplyPanelChrome(f)
+    if not f or not f.cfg then return end
+    local cfg = f.cfg
+    local style = cfg.style or {}
+    local unlocked = not ESFN.ProfileManager:IsLocked()
+    local highlightedId = ESFN.OptionsFrame and ESFN.OptionsFrame.GetHighlightedPanelId and ESFN.OptionsFrame:GetHighlightedPanelId() or nil
+    local isSelected = (highlightedId ~= nil and highlightedId == f.panelId)
+    local borderSize = style.borderSize or 1
+
+    if f.SetBackdrop then
+        if isSelected or unlocked or borderSize > 0 or (style.bgColor and (style.bgColor[4] or 0) > 0) then
+            local edge = borderSize
+            if isSelected then
+                edge = math.max(2, borderSize)
+            elseif unlocked then
+                edge = math.max(1, borderSize)
+            end
+            f:SetBackdrop({
+                bgFile = "Interface\\Buttons\\WHITE8X8",
+                edgeFile = "Interface\\Buttons\\WHITE8X8",
+                edgeSize = edge,
+                insets = { left = 0, right = 0, top = 0, bottom = 0 },
+            })
+            local bg = style.bgColor or { 0.05, 0.06, 0.09, 0.75 }
+            local bc = style.borderColor or { 0.25, 0.25, 0.35, 0.85 }
+            if isSelected then
+                f:SetBackdropColor(bg[1], bg[2], bg[3], math.max(0.55, bg[4] or 0))
+                f:SetBackdropBorderColor(1.0, 0.82, 0.15, 1.0)
+            elseif unlocked then
+                f:SetBackdropColor(bg[1], bg[2], bg[3], math.max(0.45, bg[4] or 0))
+                f:SetBackdropBorderColor(0.0, 0.85, 1.0, 1.0)
+            else
+                f:SetBackdropColor(bg[1], bg[2], bg[3], bg[4] or 0)
+                f:SetBackdropBorderColor(bc[1], bc[2], bc[3], bc[4] or 0)
+            end
+        else
+            f:SetBackdrop(nil)
+        end
+    end
+
+    if f.editLabel then
+        f.editLabel:ClearAllPoints()
+        local topY = f.GetTop and f:GetTop()
+        local uiTop = UIParent and UIParent.GetTop and UIParent:GetTop()
+        if topY and uiTop and (uiTop - topY) < 18 then
+            f.editLabel:SetPoint("TOPLEFT", f, "BOTTOMLEFT", 2, -2)
+        else
+            f.editLabel:SetPoint("BOTTOMLEFT", f, "TOPLEFT", 2, 2)
+        end
+        if isSelected then
+            f.editLabel:SetText("[Editing] " .. (cfg.name or f.panelId or ""))
+            f.editLabel:SetTextColor(1.0, 0.85, 0.20, 1.0)
+            f.editLabel:Show()
+        elseif unlocked then
+            f.editLabel:SetText(cfg.name or f.panelId or "")
+            f.editLabel:SetTextColor(0.0, 0.85, 1.0, 1.0)
+            f.editLabel:Show()
+        else
+            f.editLabel:Hide()
+        end
+    end
+end
+
+function PanelManager:UpdateSelectionHighlights()
+    for _, f in pairs(self.frames) do
+        if f.cfg and f.cfg.enabled then
+            self:ApplyPanelChrome(f)
+            local show, alpha = self:ShouldShowPanel(f.cfg, f.panelId)
+            if show then
+                f:Show()
+                f:SetAlpha(alpha)
+            end
+        end
+    end
+end
+
+function PanelManager:ShouldShowPanel(panelCfg, panelId)
     if not panelCfg or not panelCfg.enabled then return false, 0 end
     if not ESFN.ProfileManager:IsLocked() then return true, 1.0 end
+    local highlightedId = ESFN.OptionsFrame and ESFN.OptionsFrame.GetHighlightedPanelId and ESFN.OptionsFrame:GetHighlightedPanelId() or nil
+    if panelId and highlightedId and panelId == highlightedId then
+        return true, 1.0
+    end
 
     local mode = panelCfg.visibility and panelCfg.visibility.mode or "ALWAYS"
     local fadeAlpha = panelCfg.visibility and panelCfg.visibility.fadeAlpha or 0.25
@@ -110,37 +190,8 @@ function PanelManager:CreateOrUpdatePanel(panelId, cfg)
     f:SetScale(style.scale or 1.0)
     f:SetFrameStrata(style.strata or "MEDIUM")
 
-    -- Backdrop styling
-    local unlocked = not ESFN.ProfileManager:IsLocked()
-    local borderSize = style.borderSize or 1
-    if f.SetBackdrop then
-        if unlocked or borderSize > 0 or (style.bgColor and (style.bgColor[4] or 0) > 0) then
-            f:SetBackdrop({
-                bgFile = "Interface\\Buttons\\WHITE8X8",
-                edgeFile = "Interface\\Buttons\\WHITE8X8",
-                edgeSize = unlocked and math.max(1, borderSize) or borderSize,
-                insets = { left = 0, right = 0, top = 0, bottom = 0 },
-            })
-            local bg = style.bgColor or { 0.05, 0.06, 0.09, 0.75 }
-            local bc = style.borderColor or { 0.25, 0.25, 0.35, 0.85 }
-            if unlocked then
-                f:SetBackdropColor(bg[1], bg[2], bg[3], math.max(0.45, bg[4] or 0))
-                f:SetBackdropBorderColor(0.0, 0.85, 1.0, 1.0)
-            else
-                f:SetBackdropColor(bg[1], bg[2], bg[3], bg[4] or 0)
-                f:SetBackdropBorderColor(bc[1], bc[2], bc[3], bc[4] or 0)
-            end
-        else
-            f:SetBackdrop(nil)
-        end
-    end
-
-    if unlocked then
-        f.editLabel:SetText(cfg.name or panelId)
-        f.editLabel:Show()
-    else
-        f.editLabel:Hide()
-    end
+    -- Backdrop styling & edit/selection chrome
+    self:ApplyPanelChrome(f)
 
     -- Build/reuse metric buttons
     local metrics = cfg.metrics or {}
@@ -290,7 +341,7 @@ end
 
 function PanelManager:RefreshPanel(f)
     if not f or not f.cfg then return end
-    local show, alpha = self:ShouldShowPanel(f.cfg)
+    local show, alpha = self:ShouldShowPanel(f.cfg, f.panelId)
     if not show then
         f:Hide()
         return
