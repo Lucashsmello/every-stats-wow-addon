@@ -144,6 +144,7 @@ function ESFN:HandleSlashCommand(raw)
         self:Print("  |cffffd100/esfn config|r — Open Panel & Metric Customization")
         self:Print("  |cffffd100/esfn unlock|r / |cffffd100lock|r — Toggle HUD Edit Mode")
         self:Print("  |cffffd100/esfn ci [toggle|90|95|99]|r — Toggle or set Confidence Interval level")
+        self:Print("  |cffffd100/esfn bootstrap [on|off|low|medium|heavy]|r — Toggle & tune Bootstrap CI")
         self:Print("  |cffffd100/esfn track <Item Name> <Drop%>|r — Pin a drop odds target")
         self:Print("  |cffffd100/esfn reset|r — Reset current session stats")
         self:Print("  |cffffd100/esfn selftest|r — Run built-in statistical & serializer unit tests")
@@ -175,6 +176,23 @@ function ESFN:HandleSlashCommand(raw)
         end
         local state = self.ProfileManager:GetShowCI() and "|cff00ff00ON|r" or "|cffff4444OFF|r"
         self:Print(string.format(self.L["CI_TOGGLED_MSG"], self.ProfileManager:GetCILevel(), state))
+    elseif cmd == "bootstrap" then
+        local pm = self.ProfileManager
+        local arg = rest:lower()
+        if arg == "on" then
+            pm:SetBootstrapEnabled(true)
+        elseif arg == "off" then
+            pm:SetBootstrapEnabled(false)
+        elseif arg == "low" or arg == "medium" or arg == "heavy" or arg == "high" then
+            local key = (arg == "heavy" and "HIGH") or arg:upper()
+            pm:SetBootstrapEnabled(true)
+            pm:SetBootstrapPreset(key)
+        else
+            pm:SetBootstrapEnabled(not pm:GetBootstrapConfig().enabled)
+        end
+        local b = pm:GetBootstrapConfig()
+        self:Print(string.format("Bootstrap CI: %s (Preset: %s, B=%d, TTL=%.1fs)",
+            b.enabled and "|cff00ff00ON|r" or "|cffff4444OFF|r", b.preset, b.resamples, b.cacheTTL))
     elseif cmd == "track" then
         local itemName, pctStr = rest:match("^(.-)%s+([%d%.]+)%%?$")
         if itemName and itemName ~= "" and pctStr then

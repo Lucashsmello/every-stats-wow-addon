@@ -57,10 +57,77 @@ function StatsMath.SampleMeanStd(values)
     return mean, std, n
 end
 
+-- Non-parametric Percentile Bootstrap Confidence Interval for rate metrics.
+-- Uses B resamples with replacement from bucketRates.
+function StatsMath.BootstrapRateCI(bucketRates, level, clampMinZero, resamples)
+    level = level or 95
+    resamples = math.max(50, math.min(3000, tonumber(resamples) or 400))
+    local mean, std, n = StatsMath.SampleMeanStd(bucketRates)
+    if n < 3 then
+        return {
+            value = mean, low = mean, high = mean, margin = 0,
+            std = std, n = n, level = level, ready = false, method = "bootstrap", resamples = resamples,
+        }
+    end
+
+    local bootMeans = {}
+    local invN = 1 / n
+    for b = 1, resamples do
+        local sum = 0
+        for i = 1, n do
+            sum = sum + bucketRates[math.random(1, n)]
+        end
+        bootMeans[b] = sum * invN
+    end
+    table.sort(bootMeans)
+
+    local alpha = (100 - level) / 100
+    local lowIdx = math.max(1, math.floor((alpha * 0.5) * resamples + 0.5))
+    local highIdx = math.min(resamples, math.ceil((1 - alpha * 0.5) * resamples))
+    local low = bootMeans[lowIdx]
+    local high = bootMeans[highIdx]
+    if clampMinZero and low < 0 then low = 0 end
+
+    return {
+        value = mean,
+        low = low,
+        high = high,
+        margin = (high - low) * 0.5,
+        std = std,
+        n = n,
+        level = level,
+        ready = true,
+        method = "bootstrap",
+        resamples = resamples,
+    }
+end
+
+-- Simple per-callsite cache to keep bootstrap CPU usage bounded by cacheTTL
+local bootstrapCache = setmetatable({}, { __mode = "k" })
+
 -- Bucketed Confidence Interval for rate metrics (XP/hr, DPS, Gold/hr, Kills/hr, APM)
+-- Automatically switches to Bootstrap CI when ProfileManager has bootstrapping enabled.
 -- Returns table: { value, low, high, margin, std, n, level, ready }
 function StatsMath.RateCI(bucketRates, level, clampMinZero)
     level = level or 95
+    local pm = ESFN.ProfileManager
+    local bootCfg = pm and pm.GetBootstrapConfig and pm:GetBootstrapConfig()
+    if bootCfg and bootCfg.enabled then
+        local now = GetTime and GetTime() or 0
+        local ttl = bootCfg.cacheTTL or 1.5
+        local resamples = bootCfg.resamples or 400
+        local key = tostring(#(bucketRates or {})) .. ":" .. tostring(level) .. ":" .. tostring(resamples)
+        local entry = bootstrapCache[bucketRates]
+        if entry and entry.key == key and (now - entry.at) < ttl then
+            return entry.result
+        end
+        local res = StatsMath.BootstrapRateCI(bucketRates, level, clampMinZero, resamples)
+        if type(bucketRates) == "table" then
+            bootstrapCache[bucketRates] = { key = key, at = now, result = res }
+        end
+        return res
+    end
+
     local mean, std, n = StatsMath.SampleMeanStd(bucketRates)
     if n < 3 then
         return {
@@ -72,6 +139,7 @@ function StatsMath.RateCI(bucketRates, level, clampMinZero)
             n = n,
             level = level,
             ready = false,
+            method = "parametric",
         }
     end
     local z = StatsMath.GetZ(level)
@@ -89,6 +157,7 @@ function StatsMath.RateCI(bucketRates, level, clampMinZero)
         n = n,
         level = level,
         ready = true,
+        method = "parametric",
     }
 end
 

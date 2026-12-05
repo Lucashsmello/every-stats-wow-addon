@@ -33,6 +33,10 @@ function SelfTest:RunAll()
     check("RateCI mean == 100", approxEqual(rci.value, 100, 1e-3))
     check("RateCI bounds surround mean", rci.low < 100 and rci.high > 100)
 
+    local bci = SM.BootstrapRateCI({ 100, 120, 80, 110, 90, 130, 70 }, 95, true, 300)
+    check("BootstrapRateCI ready", bci.ready == true and bci.method == "bootstrap")
+    check("BootstrapRateCI bounds surround mean", bci.low < bci.value and bci.high > bci.value)
+
     local wci = SM.WilsonCI(25, 100, 95)
     check("WilsonCI ready", wci.ready == true)
     check("WilsonCI p == 0.25", approxEqual(wci.p, 0.25, 1e-4))

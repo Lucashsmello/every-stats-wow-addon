@@ -101,9 +101,74 @@ function OptionsFrame:CreateFrame()
     end)
     addFloatBtn:SetPoint("LEFT", addBarBtn, "RIGHT", 6, 0)
 
+    -- Bootstrap CI & CPU Preset Sub-Options Row
+    f.bootToggleBtn = makeBtn(f, "Bootstrap: OFF", 105, 18, function()
+        local pm = ESFN.ProfileManager
+        pm:SetBootstrapEnabled(not pm:GetBootstrapConfig().enabled)
+        self:Refresh()
+    end)
+    f.bootToggleBtn:SetPoint("TOPLEFT", 14, -66)
+
+    f.bootLowBtn = makeBtn(f, "Low CPU", 62, 18, function()
+        ESFN.ProfileManager:SetBootstrapEnabled(true)
+        ESFN.ProfileManager:SetBootstrapPreset("LOW")
+        self:Refresh()
+    end)
+    f.bootLowBtn:SetPoint("LEFT", f.bootToggleBtn, "RIGHT", 6, 0)
+
+    f.bootMedBtn = makeBtn(f, "Med CPU", 62, 18, function()
+        ESFN.ProfileManager:SetBootstrapEnabled(true)
+        ESFN.ProfileManager:SetBootstrapPreset("MEDIUM")
+        self:Refresh()
+    end)
+    f.bootMedBtn:SetPoint("LEFT", f.bootLowBtn, "RIGHT", 4, 0)
+
+    f.bootHighBtn = makeBtn(f, "Heavy CPU", 72, 18, function()
+        ESFN.ProfileManager:SetBootstrapEnabled(true)
+        ESFN.ProfileManager:SetBootstrapPreset("HIGH")
+        self:Refresh()
+    end)
+    f.bootHighBtn:SetPoint("LEFT", f.bootMedBtn, "RIGHT", 4, 0)
+
+    local bMinus = makeBtn(f, "B-", 24, 18, function()
+        local b = ESFN.ProfileManager:GetBootstrapConfig()
+        ESFN.ProfileManager:SetBootstrapParams((b.resamples or 400) - 100, nil)
+        self:Refresh()
+    end)
+    bMinus:SetPoint("LEFT", f.bootHighBtn, "RIGHT", 8, 0)
+    f.bootBMinus = bMinus
+    f.bootBLabel = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    f.bootBLabel:SetPoint("LEFT", bMinus, "RIGHT", 4, 0)
+    f.bootBLabel:SetText("B=400")
+    local bPlus = makeBtn(f, "B+", 24, 18, function()
+        local b = ESFN.ProfileManager:GetBootstrapConfig()
+        ESFN.ProfileManager:SetBootstrapParams((b.resamples or 400) + 100, nil)
+        self:Refresh()
+    end)
+    bPlus:SetPoint("LEFT", f.bootBLabel, "RIGHT", 4, 0)
+    f.bootBPlus = bPlus
+
+    local ttlMinus = makeBtn(f, "TTL-", 34, 18, function()
+        local b = ESFN.ProfileManager:GetBootstrapConfig()
+        ESFN.ProfileManager:SetBootstrapParams(nil, (b.cacheTTL or 1.5) - 0.5)
+        self:Refresh()
+    end)
+    ttlMinus:SetPoint("LEFT", bPlus, "RIGHT", 8, 0)
+    f.bootTtlMinus = ttlMinus
+    f.bootTTLLabel = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    f.bootTTLLabel:SetPoint("LEFT", ttlMinus, "RIGHT", 4, 0)
+    f.bootTTLLabel:SetText("1.5s")
+    local ttlPlus = makeBtn(f, "TTL+", 34, 18, function()
+        local b = ESFN.ProfileManager:GetBootstrapConfig()
+        ESFN.ProfileManager:SetBootstrapParams(nil, (b.cacheTTL or 1.5) + 0.5)
+        self:Refresh()
+    end)
+    ttlPlus:SetPoint("LEFT", f.bootTTLLabel, "RIGHT", 4, 0)
+    f.bootTtlPlus = ttlPlus
+
     -- Starter Presets & Profile Switcher row
     local presetLbl = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    presetLbl:SetPoint("TOPLEFT", 14, -68)
+    presetLbl:SetPoint("TOPLEFT", 14, -90)
     presetLbl:SetText("Presets:")
 
     local presets = ESFN.ProfileManager.GetStarterPresetNames()
@@ -145,21 +210,21 @@ function OptionsFrame:CreateFrame()
 
     -- Left column: Panel List
     local pHdr = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    pHdr:SetPoint("TOPLEFT", 14, -94)
+    pHdr:SetPoint("TOPLEFT", 14, -114)
     pHdr:SetText("HUD Panels")
 
     f.panelListContainer = CreateFrame("Frame", nil, f)
-    f.panelListContainer:SetPoint("TOPLEFT", 14, -114)
-    f.panelListContainer:SetSize(180, 340)
+    f.panelListContainer:SetPoint("TOPLEFT", 14, -134)
+    f.panelListContainer:SetSize(180, 320)
     f.panelRowBtns = {}
 
     -- Middle column: Selected Panel Settings & Active Metrics
     local mHdr = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    mHdr:SetPoint("TOPLEFT", 206, -94)
+    mHdr:SetPoint("TOPLEFT", 206, -114)
     mHdr:SetText("Selected Panel & Placed Metrics")
 
     f.panelControls = CreateFrame("Frame", nil, f)
-    f.panelControls:SetPoint("TOPLEFT", 206, -114)
+    f.panelControls:SetPoint("TOPLEFT", 206, -134)
     f.panelControls:SetSize(270, 86)
 
     f.enableBtn = makeBtn(f.panelControls, "Enabled", 70, 20, function()
@@ -225,13 +290,13 @@ function OptionsFrame:CreateFrame()
     f.fontPlusBtn:SetPoint("LEFT", f.fontMinusBtn, "RIGHT", 2, 0)
 
     f.slotContainer = CreateFrame("Frame", nil, f)
-    f.slotContainer:SetPoint("TOPLEFT", 206, -172)
-    f.slotContainer:SetSize(280, 310)
+    f.slotContainer:SetPoint("TOPLEFT", 206, -192)
+    f.slotContainer:SetSize(280, 290)
     f.slotRows = {}
 
     -- Right column: Metric Picker (click to add to selected panel)
     local aHdr = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    aHdr:SetPoint("TOPLEFT", 498, -94)
+    aHdr:SetPoint("TOPLEFT", 498, -114)
     aHdr:SetText("Add Metrics (Click to Add)")
 
     f.catBtns = {}
@@ -242,13 +307,13 @@ function OptionsFrame:CreateFrame()
             self.selectedCategory = cat
             self:Refresh()
         end)
-        cb:SetPoint("TOPLEFT", 498 + (i - 1) * 67, -114)
+        cb:SetPoint("TOPLEFT", 498 + (i - 1) * 67, -134)
         f.catBtns[cat] = cb
     end
 
     local pickerScroll = CreateFrame("ScrollFrame", "ESFN_PickerScroll", f, "UIPanelScrollFrameTemplate")
-    pickerScroll:SetPoint("TOPLEFT", 498, -140)
-    pickerScroll:SetSize(244, 320)
+    pickerScroll:SetPoint("TOPLEFT", 498, -160)
+    pickerScroll:SetSize(244, 300)
     local pickerChild = CreateFrame("Frame", nil, pickerScroll)
     pickerChild:SetSize(240, 700)
     pickerScroll:SetScrollChild(pickerChild)
@@ -316,6 +381,41 @@ function OptionsFrame:Refresh()
     f.ciLevelBtn.fs:SetText("Level: " .. pm:GetCILevel() .. "%")
     if f.profBtn then
         f.profBtn.fs:SetText("Profile: " .. tostring(pm.activeProfileName or "Default"))
+    end
+    if f.bootToggleBtn then
+        local b = pm:GetBootstrapConfig()
+        local on = b.enabled and true or false
+        f.bootToggleBtn.fs:SetText("Bootstrap: " .. (on and "|cff00ff00ON|r" or "|cffff4444OFF|r"))
+        f.bootBLabel:SetText("B=" .. tostring(b.resamples or 400))
+        f.bootTTLLabel:SetText(string.format("%.1fs", b.cacheTTL or 1.5))
+        f.bootBLabel:SetAlpha(on and 1.0 or 0.4)
+        f.bootTTLLabel:SetAlpha(on and 1.0 or 0.4)
+
+        local subBtns = { f.bootLowBtn, f.bootMedBtn, f.bootHighBtn, f.bootBMinus, f.bootBPlus, f.bootTtlMinus, f.bootTtlPlus }
+        for _, btn in ipairs(subBtns) do
+            if btn then
+                if on then
+                    if btn.Enable then btn:Enable() end
+                    btn:SetAlpha(1.0)
+                else
+                    if btn.Disable then btn:Disable() end
+                    btn:SetAlpha(0.4)
+                end
+            end
+        end
+
+        local function markPreset(btn, key)
+            if btn and btn.SetBackdropBorderColor then
+                if on and b.preset == key then
+                    btn:SetBackdropBorderColor(0, 0.85, 1, 1)
+                else
+                    btn:SetBackdropBorderColor(0.28, 0.35, 0.45, 0.9)
+                end
+            end
+        end
+        markPreset(f.bootLowBtn, "LOW")
+        markPreset(f.bootMedBtn, "MEDIUM")
+        markPreset(f.bootHighBtn, "HIGH")
     end
 
     -- Populate Panel List

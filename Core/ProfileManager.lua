@@ -21,6 +21,12 @@ function ProfileManager.CreateDefaultProfile()
         gridSize = 8,
         showCI = true,
         ciLevel = 95, -- 90 | 95 | 99
+        bootstrap = {
+            enabled = false,
+            preset = "MEDIUM", -- LOW | MEDIUM | HIGH | CUSTOM
+            resamples = 400,
+            cacheTTL = 1.5,
+        },
         panels = {
             ["panel_top_bar"] = {
                 name = "Top Telemetry Bar",
@@ -275,6 +281,44 @@ end
 
 function ProfileManager:GetCILevel()
     return self.profile.ciLevel or 95
+end
+
+ProfileManager.BOOTSTRAP_PRESETS = {
+    LOW    = { resamples = 100,  cacheTTL = 4.0, label = "Low CPU" },
+    MEDIUM = { resamples = 400,  cacheTTL = 1.5, label = "Medium CPU" },
+    HIGH   = { resamples = 1200, cacheTTL = 0.5, label = "Heavy CPU" },
+}
+
+function ProfileManager:GetBootstrapConfig()
+    if not self.profile.bootstrap then
+        self.profile.bootstrap = { enabled = false, preset = "MEDIUM", resamples = 400, cacheTTL = 1.5 }
+    end
+    return self.profile.bootstrap
+end
+
+function ProfileManager:SetBootstrapEnabled(enabled)
+    local b = self:GetBootstrapConfig()
+    b.enabled = enabled and true or false
+    self:NotifyChange()
+end
+
+function ProfileManager:SetBootstrapPreset(presetKey)
+    local p = ProfileManager.BOOTSTRAP_PRESETS[presetKey]
+    if not p then return false end
+    local b = self:GetBootstrapConfig()
+    b.preset = presetKey
+    b.resamples = p.resamples
+    b.cacheTTL = p.cacheTTL
+    self:NotifyChange()
+    return true
+end
+
+function ProfileManager:SetBootstrapParams(resamples, cacheTTL)
+    local b = self:GetBootstrapConfig()
+    if resamples then b.resamples = math.max(50, math.min(3000, math.floor(resamples))) end
+    if cacheTTL then b.cacheTTL = math.max(0.5, math.min(10.0, cacheTTL)) end
+    b.preset = "CUSTOM"
+    self:NotifyChange()
 end
 
 function ProfileManager:ResolveMetricShowCI(metricSlot)
