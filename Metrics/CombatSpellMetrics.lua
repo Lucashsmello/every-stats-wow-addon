@@ -9,16 +9,16 @@ M:Register({
         local ce = ESFN.CombatEngine
         local b = ESFN.DataStore:GetBucket(tf)
         local rate
-        if tf == "live" or tf == "rolling5m" or tf == "rolling15m" then
-            if (ce.lastFightDPS or 0) > 0 then
+        if tf == "live" then
+            if (ce.lastFightDPS or 0) > 0 and not ce.inCombat then
                 rate = ce.lastFightDPS
-            elseif (b.combatTime or 0) > 0 and (b.damageDealt or 0) > 0 then
-                rate = b.damageDealt / b.combatTime
             else
                 rate = ce.dpsWin:GetRate(1)
             end
+        elseif tf == "rolling5m" or tf == "rolling15m" then
+            rate = ce.dpsWin:GetRate(1)
         else
-            rate = (b.combatTime > 0) and (b.damageDealt / b.combatTime) or 0
+            rate = ((b.combatTime or 0) > 0) and ((b.damageDealt or 0) / b.combatTime) or 0
         end
         local ci = ESFN.StatsMath.RateCI(ce.dpsWin:GetBucketRates(1), ciLevel, true)
         return F.WithRateCI(rate, ci, showCI, "", 1), 1.0, 0.38, 0.38, rate
@@ -28,13 +28,15 @@ M:Register({
     end,
     tooltip = function(tf, _, ciLevel)
         local ce = ESFN.CombatEngine
-        local b = ESFN.DataStore:GetBucket("session")
+        local b = ESFN.DataStore:GetBucket(tf)
         local ci = ESFN.StatsMath.RateCI(ce.dpsWin:GetBucketRates(1), ciLevel, true)
+        local cbt = b.combatTime or 0
+        local dmg = b.damageDealt or 0
         local lines = {
             { "Last Fight DPS", F.ShortNumber(ce.lastFightDPS or 0, 1) },
             { "Live 30s DPS", F.ShortNumber(ce.dpsWin:GetRate(1), 1) },
-            { "Session Combat DPS", b.combatTime > 0 and F.ShortNumber(b.damageDealt / b.combatTime, 1) or "0" },
-            { "Session Total Damage", F.ShortNumber(b.damageDealt or 0, 1) },
+            { "Combat DPS (" .. tf .. ")", cbt > 0 and F.ShortNumber(dmg / cbt, 1) or "0" },
+            { "Total Damage (" .. tf .. ")", F.ShortNumber(dmg, 1) },
         }
         if ci.ready then
             lines[#lines + 1] = { string.format("%d%% CI (n=%d)", ciLevel, ci.n), string.format("[%s – %s]", F.ShortNumber(ci.low, 1), F.ShortNumber(ci.high, 1)) }

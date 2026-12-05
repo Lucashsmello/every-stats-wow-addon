@@ -279,13 +279,13 @@ function OptionsFrame:CreateFrame()
 
     f.fontMinusBtn = makeBtn(f.panelControls, "A-", 28, 20, function()
         local p = self:GetSelectedPanel()
-        if p then p.style.fontSize = math.max(8, (p.style.fontSize or 12) - 1); ESFN.ProfileManager:NotifyChange(); self:Refresh() end
+        if p then p.style = p.style or {}; p.style.fontSize = math.max(8, (p.style.fontSize or 12) - 1); ESFN.ProfileManager:NotifyChange(); self:Refresh() end
     end)
     f.fontMinusBtn:SetPoint("LEFT", f.bgBtn, "RIGHT", 4, 0)
 
     f.fontPlusBtn = makeBtn(f.panelControls, "A+", 28, 20, function()
         local p = self:GetSelectedPanel()
-        if p then p.style.fontSize = math.min(24, (p.style.fontSize or 12) + 1); ESFN.ProfileManager:NotifyChange(); self:Refresh() end
+        if p then p.style = p.style or {}; p.style.fontSize = math.min(24, (p.style.fontSize or 12) + 1); ESFN.ProfileManager:NotifyChange(); self:Refresh() end
     end)
     f.fontPlusBtn:SetPoint("LEFT", f.fontMinusBtn, "RIGHT", 2, 0)
 

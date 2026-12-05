@@ -194,9 +194,9 @@ function DataStore:OnEnteringWorld(isInitialLogin, isReloadingUi)
     -- Preserve session across /reload; start fresh on true initial login
     if isInitialLogin and not isReloadingUi then
         local now = time and time() or 0
-        local lastSaved = self.charDB.lastSavedAt or 0
-        -- Continue session if user relogged within 5 minutes (optional convenience); else fresh session
-        if (now - lastSaved) > 300 then
+        local lastSaved = self.charDB.lastSavedAt
+        -- Continue session if user relogged within 5 minutes; skip reset on brand-new character
+        if lastSaved and (now - lastSaved) > 300 then
             self:ResetSession()
         end
     end
@@ -213,8 +213,9 @@ function DataStore:ArchiveCurrentSession(force)
     local s = self.session
     if not s then return end
     if not force and (s.elapsed or 0) < 60 then return end
-    if s._archivedThisRun and not force then return end
-    s._archivedThisRun = true
+    if not s._sessionId then
+        s._sessionId = tostring(s.startedAt or 0) .. "_" .. tostring(math.random(100000, 999999))
+    end
 
     local luckZ = 0
     if ESFN.LuckEngine and ESFN.LuckEngine.GetCompositeLuck then
@@ -223,6 +224,7 @@ function DataStore:ArchiveCurrentSession(force)
     end
 
     local entry = {
+        sessionId = s._sessionId,
         date = date and date("%Y-%m-%d") or "today",
         time = date and date("%H:%M") or "00:00",
         duration = math.floor(s.elapsed or 0),
@@ -237,6 +239,14 @@ function DataStore:ArchiveCurrentSession(force)
     }
 
     self.history = self.history or {}
+    if s._archivedThisRun and not force then
+        if self.history[1] and self.history[1].sessionId == s._sessionId then
+            self.history[1] = entry
+        end
+        return
+    end
+    s._archivedThisRun = true
+
     table.insert(self.history, 1, entry)
     while #self.history > 20 do
         table.remove(self.history)
@@ -308,9 +318,13 @@ end
 function DataStore:AddMapCount(mapField, key, amount)
     if not key or key == "" then return end
     amount = amount or 1
-    self.session[mapField][key] = (self.session[mapField][key] or 0) + amount
-    self.lifetime[mapField][key] = (self.lifetime[mapField][key] or 0) + amount
-    self.account[mapField][key] = (self.account[mapField][key] or 0) + amount
+    if amount == 0 then return end
+    for _, b in ipairs({ self.session, self.lifetime, self.account }) do
+        if b then
+            b[mapField] = b[mapField] or {}
+            b[mapField][key] = (b[mapField][key] or 0) + amount
+        end
+    end
 end
 
 -- Ensure daily counters reset automatically at midnight (local date)

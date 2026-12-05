@@ -82,13 +82,17 @@ function LevelingEconomyEngine:Init()
         end
         if xpStr then
             local xp = tonumber(xpStr) or 0
-            self._lastMobXpAt = GetTime and GetTime() or 0
+            local now = GetTime and GetTime() or 0
+            self._lastMobXpAt = now
             ESFN.DataStore:AddScalar("killXP", xp)
             ESFN.DataStore:AddScalar("killXPCount", 1)
             self.mobXpWin15m:Add(xp)
             self.mobXpWin60m:Add(xp)
             if mobName and mobName ~= "" then
-                self:RecordMobKill(mobName)
+                local alreadyCounted = self._lastPartyKillAt and (now - self._lastPartyKillAt) < 0.25 and (self._lastKillKey == mobName or self._lastKillKey == "Enemy")
+                if not alreadyCounted then
+                    self:RecordMobKill(mobName)
+                end
             end
         end
     end)
@@ -98,15 +102,21 @@ function LevelingEconomyEngine:Init()
         if ESFN.IsSecret(attackerGUID) or ESFN.IsSecret(targetGUID) then return end
         local playerGUID = UnitGUID and UnitGUID("player")
         if attackerGUID ~= playerGUID then return end
+        local now = GetTime and GetTime() or 0
+        if self._lastKillGUID and self._lastKillGUID == targetGUID and (now - (self._lastPartyKillAt or 0)) < 1.0 then
+            return
+        end
         local targetName = nil
         if UnitExists and UnitExists("target") and not ESFN.IsSecret(UnitGUID("target")) and UnitGUID("target") == targetGUID then
             targetName = ESFN.SafeString(UnitName("target"), nil)
         end
-        targetName = targetName or self._lastTargetName or "Enemy"
-        local now = GetTime and GetTime() or 0
-        if not self._lastKillKey or self._lastKillKey ~= targetName or (now - (self._lastKillTime or 0)) > 0.35 then
-            self:RecordMobKill(targetName)
+        targetName = targetName or "Enemy"
+        if self._lastMobXpAt and (now - self._lastMobXpAt) < 0.25 and (self._lastKillKey == targetName or targetName == "Enemy") then
+            return
         end
+        self._lastKillGUID = targetGUID
+        self._lastPartyKillAt = now
+        self:RecordMobKill(targetName)
     end)
 
     -- Money & Economy tracking
@@ -326,8 +336,9 @@ function LevelingEconomyEngine:RecordMobKill(mobName)
     ds:AddMapCount("mobsKilled", mobName, 1)
 
     local ctype = self.recentTargetTypes[mobName]
-    if not ctype and UnitName and UnitName("target") == mobName and UnitCreatureType then
-        ctype = UnitCreatureType("target")
+    local targetName = UnitName and ESFN.SafeString(UnitName("target"), nil)
+    if not ctype and targetName == mobName and UnitCreatureType then
+        ctype = ESFN.SafeString(UnitCreatureType("target"), nil)
     end
     if ctype and ctype ~= "" then
         ds:AddMapCount("mobTypesKilled", ctype, 1)

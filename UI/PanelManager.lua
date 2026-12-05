@@ -317,10 +317,11 @@ function PanelManager:RebuildAll()
     local profile = ESFN.ProfileManager:GetProfile()
     if not profile or not profile.panels then return end
 
-    -- Hide frames for deleted panels
+    -- Hide frames for deleted panels and clear cfg so RefreshAll won't re-show them
     for panelId, f in pairs(self.frames) do
         if not profile.panels[panelId] then
             f:Hide()
+            f.cfg = nil
         end
     end
 

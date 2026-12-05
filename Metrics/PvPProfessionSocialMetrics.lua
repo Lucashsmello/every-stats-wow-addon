@@ -175,7 +175,13 @@ M:Register({
     id = "social.chat_apm", name = "Chat & Whisper APM", shortLabel = "Chat/m", category = CAT_COMBAT, defaultTimeframe = "session",
     format = function(tf)
         local b = ESFN.DataStore:GetBucket(tf)
-        local rate = ESFN.SocialQuirkyEngine.chatWin15m:GetRate(60)
+        local rate
+        if tf == "live" or tf == "rolling5m" or tf == "rolling15m" then
+            rate = ESFN.SocialQuirkyEngine.chatWin15m:GetRate(60)
+        else
+            local elapsedMin = (b.elapsed or 0) / 60
+            rate = (elapsedMin > 0) and ((b.chatMessagesSent or 0) / elapsedMin) or 0
+        end
         return string.format("%.1f/m (%d)", rate, b.chatMessagesSent or 0), 0.9, 0.75, 1.0, rate
     end,
 })

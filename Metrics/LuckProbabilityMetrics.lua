@@ -16,13 +16,14 @@ M:Register({
         local live = ESFN.LuckEngine:GetCompositeLuck("live")
         local sess = ESFN.LuckEngine:GetCompositeLuck("session")
         local all = ESFN.LuckEngine:GetCompositeLuck("alltime")
+        local active = (tf == "live") and live or ((tf == "alltime" or tf == "account") and all or sess)
         return {
             { "How Lucky I Am (Live)", live.ready and string.format("%s %s (%.1f%%)", live.tier, F.ZScore(live.z), live.pct) or "Warming Up" },
             { "How Lucky I Was (Session)", sess.ready and string.format("%s %s (%.1f%%)", sess.tier, F.ZScore(sess.z), sess.pct) or "Warming Up" },
             { "All-Time Luck", all.ready and string.format("%s %s (%.1f%%)", all.tier, F.ZScore(all.z), all.pct) or "Warming Up" },
             { "--- Active Channels (" .. tf .. ") ---", "" },
-            { "Crit Channel Z", sess.critReady and F.ZScore(sess.critZ) or "n < 5" },
-            { "/roll Channel Z", sess.rollReady and F.ZScore(sess.rollZ) or "n < 3" },
+            { "Crit Channel Z", active.critReady and F.ZScore(active.critZ) or "n < 5" },
+            { "/roll Channel Z", active.rollReady and F.ZScore(active.rollZ) or "n < 3" },
         }
     end,
 })
@@ -79,13 +80,20 @@ M:Register({
 
 M:Register({
     id = "luck.rolls", name = "/roll & Loot Roll Luck", shortLabel = "Rolls", category = CAT, defaultTimeframe = "session", supportsCI = true,
-    format = function(tf)
+    format = function(tf, showCI, ciLevel)
         local b = ESFN.DataStore:GetBucket(tf)
-        if (b.rollCount or 0) == 0 then return "No rolls", 0.65, 0.65, 0.65 end
-        local avg = b.rollSum / b.rollCount
-        local z, _, ready = ESFN.LuckMath.UniformRollZ(b.rollSum, b.rollCount, 100)
+        local n = b.rollCount or 0
+        if n == 0 then return "No rolls", 0.65, 0.65, 0.65, 0 end
+        local avg = b.rollSum / n
+        local avgMax = (b.rollMaxSum and b.rollMaxSum > 0) and (b.rollMaxSum / n) or 100
+        local z, _, ready = ESFN.LuckMath.UniformRollZ(b.rollSum, n, avgMax)
         local _, r, g, bc = ESFN.LuckMath.GetTier(z, ready)
-        return string.format("Avg %.1f (%d)", avg, b.rollCount), r, g, bc
+        if showCI and n >= 3 then
+            local zCrit = ESFN.StatsMath.GetZ(ciLevel)
+            local margin = zCrit * (avgMax / math.sqrt(12 * n))
+            return string.format("Avg %.1f ± %.1f (%d)", avg, margin, n), r, g, bc, avg
+        end
+        return string.format("Avg %.1f (%d)", avg, n), r, g, bc, avg
     end,
     tooltip = function(tf)
         local b = ESFN.DataStore:GetBucket(tf)

@@ -1,0 +1,36 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "wow-addon-dev",
+  "version": "3.0.2",
+  "description": "Build and maintain addons for Retail, Forever, and Classic progression with version-aware API research and shared Lua code.",
+  "author": {
+    "name": "James Burlison"
+  },
+  "repository": "https://github.com/JBurlison/WoWAddonAPIAgents",
+  "homepage": "https://github.com/JBurlison/WoWAddonAPIAgents",
+  "license": "MIT",
+  "keywords": [
+    "wow",
+    "addons",
+    "lua",
+    "retail",
+    "forever",
+    "classic"
+  ],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "WoW Addon Development",
+        "shortDescription": "WoW addons for Retail, Forever, and Classic",
+        "websiteURL": "https://github.com/JBurlison/WoWAddonAPIAgents",
+        "logo": "./assets/logo.svg",
+        "composerIcon": "./assets/logo.svg",
+        "defaultPrompt": [
+          "Build a new WoW addon with options and localization for Retail, Forever, or Classic",
+          "Port an existing WoW addon to Forever and verify its API and UI compatibility",
+          "Set up CurseForge packaging for separate Retail, Forever, and Classic releases"
+        ]
+      }
+    }
+  }
+}

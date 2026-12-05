@@ -37,6 +37,21 @@ function Registry:GetByCategory(cat)
     return self.byCategory[cat] or {}
 end
 
+local function parseThresholdNumber(text)
+    local clean = tostring(text or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+    local numStr, suffix = clean:match("([%-]?%d+%.?%d*)%s*([kKmMbB]?)")
+    local v = tonumber(numStr)
+    if not v then return nil end
+    if suffix == "k" or suffix == "K" then
+        v = v * 1e3
+    elseif suffix == "m" or suffix == "M" then
+        v = v * 1e6
+    elseif suffix == "b" or suffix == "B" then
+        v = v * 1e9
+    end
+    return v
+end
+
 -- Evaluates a metric slot and returns: displayText, r, g, b, sparkValues, barRatio
 function Registry:Evaluate(slot)
     local def = self.byId[slot.id]
@@ -56,7 +71,7 @@ function Registry:Evaluate(slot)
     if slot.colorMode == "custom" and slot.color then
         r, g, b = slot.color[1] or 1, slot.color[2] or 1, slot.color[3] or 1
     elseif slot.thresholds and slot.thresholds.enabled then
-        local v = numVal or tonumber(tostring(text):match("([%d%.%-]+)"))
+        local v = (type(numVal) == "number") and numVal or parseThresholdNumber(text)
         if v then
             local th = slot.thresholds
             if v >= (th.high or 0) then
@@ -85,7 +100,15 @@ function Registry:Evaluate(slot)
         text = ESFN.Formatter.Colorize(text, r or 1, g or 1, b or 1)
     end
 
-    local sparkValues = (slot.showSparkline and def.sparkline) and def.sparkline(tf) or nil
-    local barRatio = (slot.showBar and def.progress) and def.progress(tf) or nil
+    local sparkValues = nil
+    if slot.showSparkline and def.sparkline then
+        local okS, resS = pcall(def.sparkline, tf)
+        if okS then sparkValues = resS end
+    end
+    local barRatio = nil
+    if slot.showBar and def.progress then
+        local okB, resB = pcall(def.progress, tf)
+        if okB then barRatio = resB end
+    end
     return text, r or 1, g or 1, b or 1, sparkValues, barRatio
 end

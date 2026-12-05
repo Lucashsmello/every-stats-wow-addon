@@ -20,6 +20,11 @@ function LuckEngine:Init()
         if unit == "player" then self:RefreshCritCache() end
     end)
 
+    self._lastPlayerCastTime = 0
+    ESFN.EventBus:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player", function()
+        self._lastPlayerCastTime = GetTime and GetTime() or 0
+    end)
+
     -- Safe WoW Forever 16001 combat feedback via UNIT_COMBAT (no blocked CLEU!)
     -- Listen on target, player (for heal crits), and nameplates (for AoE/cleave/DoTs, deduped against target)
     ESFN.EventBus:RegisterUnitEvent("UNIT_COMBAT", "target", "player", function(unitTarget, eventType, flagText, amount, schoolMask)
@@ -155,16 +160,23 @@ function LuckEngine:OnUnitCombat(unitTarget, eventType, flagText, amount, school
     end
 
     local ds = ESFN.DataStore
+    local inGroup = IsInGroup and IsInGroup()
 
-    -- Player healing crits
+    -- Player healing crits (in groups, only attribute if player cast recently to avoid counting incoming heals from others)
     if unitTarget == "player" then
         if eventType == "HEAL" then
-            local p = self:GetExpectedCritProb(true, false, plainSchool)
-            local isCrit = (plainFlag == "CRITICAL") and 1 or 0
-            self:RecordCritTrial(isCrit, p)
+            local now = GetTime and GetTime() or 0
+            if not inGroup or (now - (self._lastPlayerCastTime or 0)) <= 2.5 then
+                local p = self:GetExpectedCritProb(true, false, plainSchool)
+                local isCrit = (plainFlag == "CRITICAL") and 1 or 0
+                self:RecordCritTrial(isCrit, p)
+            end
         end
         return
     end
+
+    -- UNIT_COMBAT on target/nameplates fires for all attackers; skip in groups to avoid attributing party/raid hits to the player
+    if inGroup then return end
 
     -- Enemy target / nameplate hits
     local okFriend, isFriend = pcall(UnitIsFriend, "player", unitTarget)
@@ -302,9 +314,13 @@ function LuckEngine:GetCompositeLuck(timeframe)
         end
         critZ, critPct, critReady = ESFN.LuckMath.PoissonBinomialZ(hits, expSum, varSum, n)
 
-        local rSum, rN = 0, #self.liveRolls
-        for i = 1, rN do rSum = rSum + self.liveRolls[i].val end
-        rollZ, rollPct, rollReady = ESFN.LuckMath.UniformRollZ(rSum, rN, 100)
+        local rSum, rMaxSum, rN = 0, 0, #self.liveRolls
+        for i = 1, rN do
+            rSum = rSum + self.liveRolls[i].val
+            rMaxSum = rMaxSum + (self.liveRolls[i].max or 100)
+        end
+        local avgMax = (rN > 0) and (rMaxSum / rN) or 100
+        rollZ, rollPct, rollReady = ESFN.LuckMath.UniformRollZ(rSum, rN, avgMax)
     else
         local b = ESFN.DataStore:GetBucket(timeframe)
         critZ, critPct, critReady = ESFN.LuckMath.PoissonBinomialZ(

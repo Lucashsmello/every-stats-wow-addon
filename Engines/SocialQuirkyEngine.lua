@@ -89,6 +89,9 @@ end
 function SocialQuirkyEngine:ResetRolling()
     if self.chatWin15m then self.chatWin15m:Reset() end
     self.wasNearDeath = false
+    self._lastHeatmapXP = 0
+    self._lastHeatmapKills = 0
+    self._lastHeatmapDeaths = 0
 end
 
 function SocialQuirkyEngine:Tick(dt)
@@ -100,7 +103,17 @@ function SocialQuirkyEngine:Tick(dt)
     else
         ds:AddScalar("timeSolo", dt)
     end
-    ds:RecordHeatmapTick(dt, 0, 0, 0)
+    local s = ds.session
+    local curXP = s and (s.xpGained or 0) or 0
+    local curKills = s and (s.kills or 0) or 0
+    local curDeaths = s and (s.deaths or 0) or 0
+    local xpDelta = (self._lastHeatmapXP ~= nil) and math.max(0, curXP - self._lastHeatmapXP) or 0
+    local killDelta = (self._lastHeatmapKills ~= nil) and math.max(0, curKills - self._lastHeatmapKills) or 0
+    local deathDelta = (self._lastHeatmapDeaths ~= nil) and math.max(0, curDeaths - self._lastHeatmapDeaths) or 0
+    self._lastHeatmapXP = curXP
+    self._lastHeatmapKills = curKills
+    self._lastHeatmapDeaths = curDeaths
+    ds:RecordHeatmapTick(dt, xpDelta, killDelta, deathDelta)
 
     -- Detect survived falls (falling -> landed alive with HP drop while out of combat)
     local falling = IsFalling and IsFalling() or false

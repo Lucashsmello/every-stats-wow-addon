@@ -155,6 +155,10 @@ function CombatEngine:ResetRolling()
     self.dtpsWin:Reset()
     self.apmWin:Reset()
     self.recentIncomingHits = {}
+    self.meterTotals = {}
+    self.pendingMeterSessions = {}
+    self.meterActiveForType = {}
+    self._lastAttackerIsPlayer = false
 end
 
 function CombatEngine:RecordAction()
@@ -212,36 +216,56 @@ function CombatEngine:OnUnitCombat(unitTarget, eventType, flagText, amount, scho
     if ESFN.IsSecret(eventType) or ESFN.IsSecret(flagText) or ESFN.IsSecret(amount) then return end
     amount = ESFN.SafeNumber(amount, 0)
     local ds = ESFN.DataStore
+    local inGroup = IsInGroup and IsInGroup()
+    local meterActive = self.meterActiveForType or {}
+    local dmgType = Enum and Enum.DamageMeterType and Enum.DamageMeterType.DamageDone
+    local healType = Enum and Enum.DamageMeterType and Enum.DamageMeterType.HealingDone
+    local takenType = Enum and Enum.DamageMeterType and Enum.DamageMeterType.DamageTaken
 
     if unitTarget == "target" and amount > 0 then
+        if inGroup then return end
         local targetName = ESFN.SafeString(UnitName and UnitName("target"), "Target")
         local spellLabel = self._lastSpellName or "Attack"
         if eventType == "WOUND" and (not UnitCanAttack or UnitCanAttack("player", "target")) then
-            ds:AddScalar("damageDealt", amount)
-            self.dpsWin:Add(amount)
+            if not (dmgType and meterActive[dmgType]) then
+                ds:AddScalar("damageDealt", amount)
+                self.dpsWin:Add(amount)
+            end
             self:UpdateRecord("biggestHit", amount, spellLabel, targetName)
             if flagText == "CRITICAL" then
                 self:UpdateRecord("biggestCrit", amount, spellLabel, targetName)
             end
         elseif eventType == "HEAL" and UnitIsFriend and UnitIsFriend("player", "target") then
-            ds:AddScalar("healingDone", amount)
-            self.hpsWin:Add(amount)
+            if not (healType and meterActive[healType]) then
+                ds:AddScalar("healingDone", amount)
+                self.hpsWin:Add(amount)
+            end
             self:UpdateRecord("biggestHeal", amount, spellLabel, targetName)
         end
     elseif unitTarget == "player" and amount > 0 then
         if eventType == "WOUND" then
-            local attacker = ESFN.SafeString(UnitName and UnitName("target"), self.lastAttacker or "Enemy")
-            ds:AddScalar("damageTaken", amount)
-            self.dtpsWin:Add(amount)
+            local hasHostileTarget = UnitCanAttack and UnitCanAttack("player", "target")
+            local attacker = hasHostileTarget and ESFN.SafeString(UnitName and UnitName("target"), nil) or (self.lastAttacker or "Enemy")
+            if hasHostileTarget then
+                self._lastAttackerIsPlayer = (UnitIsPlayer and UnitIsPlayer("target")) and true or false
+            end
+            if not (takenType and meterActive[takenType]) then
+                ds:AddScalar("damageTaken", amount)
+                self.dtpsWin:Add(amount)
+            end
             self.lastAttacker = attacker
             self:UpdateRecord("biggestTaken", amount, "Enemy Attack", attacker)
             table.insert(self.recentIncomingHits, amount)
             if #self.recentIncomingHits > 20 then table.remove(self.recentIncomingHits, 1) end
         elseif eventType == "HEAL" then
-            local spellLabel = self._lastSpellName or "Heal"
-            ds:AddScalar("healingDone", amount)
-            self.hpsWin:Add(amount)
-            self:UpdateRecord("biggestHeal", amount, spellLabel, "Self")
+            if not inGroup then
+                local spellLabel = self._lastSpellName or "Heal"
+                if not (healType and meterActive[healType]) then
+                    ds:AddScalar("healingDone", amount)
+                    self.hpsWin:Add(amount)
+                end
+                self:UpdateRecord("biggestHeal", amount, spellLabel, "Self")
+            end
         end
     end
 end
@@ -265,6 +289,8 @@ function CombatEngine:ReadMeterSession(sessionID, meterType)
             local total = source.totalAmount
             if ESFN.IsSecret(total) then return false end
             total = tonumber(total) or 0
+            self.meterActiveForType = self.meterActiveForType or {}
+            self.meterActiveForType[meterType] = true
             local totals = self.meterTotals[sessionID] or {}
             self.meterTotals[sessionID] = totals
             local delta = total - (totals[meterType] or 0)

@@ -94,11 +94,14 @@ M:Register({
     id = "move.jumps", name = "Jumps & Jumps/Min", shortLabel = "Jumps", category = CAT, defaultTimeframe = "session", supportsCI = true,
     format = function(tf, showCI, ciLevel)
         local b = ESFN.DataStore:GetBucket(tf)
-        local jpm = ESFN.MovementEngine.jumpWindow5m:GetRate(60)
-        local ci = ESFN.StatsMath.RateCI(ESFN.MovementEngine.jumpWindow5m:GetBucketRates(60), ciLevel, true)
-        if tf == "live" or tf == "rolling5m" then
+        local jpm
+        if tf == "live" or tf == "rolling5m" or tf == "rolling15m" then
+            jpm = ESFN.MovementEngine.jumpWindow5m:GetRate(60)
+            local ci = ESFN.StatsMath.RateCI(ESFN.MovementEngine.jumpWindow5m:GetBucketRates(60), ciLevel, true)
             return F.WithRateCI(jpm, ci, showCI, "/m", 1), 1.0, 0.9, 0.4
         end
+        local elapsedMin = (b.elapsed or 0) / 60
+        jpm = (elapsedMin > 0) and ((b.jumps or 0) / elapsedMin) or 0
         return string.format("%s (%.1f/m)", F.ShortNumber(b.jumps or 0, 0), jpm), 1.0, 0.9, 0.4
     end,
 })
@@ -107,8 +110,10 @@ M:Register({
     id = "move.time_flying", name = "Time Flying (Taxi)", shortLabel = "Flying", category = CAT, defaultTimeframe = "session",
     format = function(tf)
         local b = ESFN.DataStore:GetBucket(tf)
-        local pct = (b.elapsed > 0) and ((b.timeFlying / b.elapsed) * 100) or 0
-        return string.format("%s (%.0f%%)", F.Duration(b.timeFlying), pct), 0.45, 0.85, 1.0
+        local t = b.timeFlying or 0
+        local el = b.elapsed or 0
+        local pct = (el > 0) and ((t / el) * 100) or 0
+        return string.format("%s (%.0f%%)", F.Duration(t), pct), 0.45, 0.85, 1.0
     end,
 })
 
@@ -116,8 +121,10 @@ M:Register({
     id = "move.time_walking", name = "Time Walking / On Foot", shortLabel = "On Foot", category = CAT, defaultTimeframe = "session",
     format = function(tf)
         local b = ESFN.DataStore:GetBucket(tf)
-        local pct = (b.elapsed > 0) and ((b.timeOnFoot / b.elapsed) * 100) or 0
-        return string.format("%s (%.0f%%)", F.Duration(b.timeOnFoot), pct), 0.65, 1.0, 0.65
+        local t = b.timeOnFoot or 0
+        local el = b.elapsed or 0
+        local pct = (el > 0) and ((t / el) * 100) or 0
+        return string.format("%s (%.0f%%)", F.Duration(t), pct), 0.65, 1.0, 0.65
     end,
 })
 
@@ -125,8 +132,10 @@ M:Register({
     id = "move.time_mounted", name = "Time Mounted (Ground)", shortLabel = "Mounted", category = CAT, defaultTimeframe = "session",
     format = function(tf)
         local b = ESFN.DataStore:GetBucket(tf)
-        local pct = (b.elapsed > 0) and ((b.timeMounted / b.elapsed) * 100) or 0
-        return string.format("%s (%.0f%%)", F.Duration(b.timeMounted), pct), 1.0, 0.82, 0.35
+        local t = b.timeMounted or 0
+        local el = b.elapsed or 0
+        local pct = (el > 0) and ((t / el) * 100) or 0
+        return string.format("%s (%.0f%%)", F.Duration(t), pct), 1.0, 0.82, 0.35
     end,
 })
 
@@ -135,18 +144,20 @@ M:Register({
     format = function(tf)
         local b = ESFN.DataStore:GetBucket(tf)
         local tot = math.max(1, b.elapsed or 1)
-        return string.format("F:%.0f%% M:%.0f%% Fly:%.0f%%", (b.timeOnFoot / tot) * 100, (b.timeMounted / tot) * 100, (b.timeFlying / tot) * 100), 0.9, 0.9, 1.0
+        return string.format("F:%.0f%% M:%.0f%% Fly:%.0f%%", ((b.timeOnFoot or 0) / tot) * 100, ((b.timeMounted or 0) / tot) * 100, ((b.timeFlying or 0) / tot) * 100), 0.9, 0.9, 1.0
     end,
     tooltip = function(tf)
         local b = ESFN.DataStore:GetBucket(tf)
         local tot = math.max(1, b.elapsed or 1)
+        local tFoot, tMount, tFly = b.timeOnFoot or 0, b.timeMounted or 0, b.timeFlying or 0
+        local tSwim, tIdle, tDead = b.timeSwimming or 0, b.timeIdle or 0, b.timeDead or 0
         return {
-            { "Walking / Running (On Foot)", string.format("%s (%.1f%%)", F.Duration(b.timeOnFoot), (b.timeOnFoot / tot) * 100) },
-            { "Mounted (Ground)", string.format("%s (%.1f%%)", F.Duration(b.timeMounted), (b.timeMounted / tot) * 100) },
-            { "Flying (Flight Path / Taxi)", string.format("%s (%.1f%%)", F.Duration(b.timeFlying), (b.timeFlying / tot) * 100) },
-            { "Swimming", string.format("%s (%.1f%%)", F.Duration(b.timeSwimming), (b.timeSwimming / tot) * 100) },
-            { "Idle / AFK", string.format("%s (%.1f%%)", F.Duration(b.timeIdle), (b.timeIdle / tot) * 100) },
-            { "Dead / Ghost", string.format("%s (%.1f%%)", F.Duration(b.timeDead), (b.timeDead / tot) * 100) },
+            { "Walking / Running (On Foot)", string.format("%s (%.1f%%)", F.Duration(tFoot), (tFoot / tot) * 100) },
+            { "Mounted (Ground)", string.format("%s (%.1f%%)", F.Duration(tMount), (tMount / tot) * 100) },
+            { "Flying (Flight Path / Taxi)", string.format("%s (%.1f%%)", F.Duration(tFly), (tFly / tot) * 100) },
+            { "Swimming", string.format("%s (%.1f%%)", F.Duration(tSwim), (tSwim / tot) * 100) },
+            { "Idle / AFK", string.format("%s (%.1f%%)", F.Duration(tIdle), (tIdle / tot) * 100) },
+            { "Dead / Ghost", string.format("%s (%.1f%%)", F.Duration(tDead), (tDead / tot) * 100) },
         }
     end,
 })
