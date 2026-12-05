@@ -39,8 +39,14 @@ local function makeButton(parent, label, w, h, onClick)
     b.fs:SetPoint("CENTER")
     b.fs:SetText(label)
     b:SetScript("OnClick", onClick)
-    b:SetScript("OnEnter", function(self) if self.SetBackdropBorderColor then self:SetBackdropBorderColor(0, 0.85, 1, 1) end end)
-    b:SetScript("OnLeave", function(self) if self.SetBackdropBorderColor then self:SetBackdropBorderColor(0.28, 0.35, 0.45, 0.9) end end)
+    b:SetScript("OnEnter", function(self)
+        if self.IsEnabled and not self:IsEnabled() then return end
+        if self.SetBackdropBorderColor then self:SetBackdropBorderColor(0, 0.85, 1, 1) end
+    end)
+    b:SetScript("OnLeave", function(self)
+        if self.IsEnabled and not self:IsEnabled() then return end
+        if self.SetBackdropBorderColor then self:SetBackdropBorderColor(0.28, 0.35, 0.45, 0.9) end
+    end)
     return b
 end
 
@@ -75,7 +81,12 @@ function Dashboard:CreateFrame()
     closeBtn:SetPoint("TOPRIGHT", -10, -10)
 
     local configBtn = makeButton(f, "Customize HUD", 105, 22, function()
-        if ESFN.OptionsFrame then ESFN.OptionsFrame:Toggle() end
+        f:Hide()
+        if ESFN.OptionsFrame then
+            local of = ESFN.OptionsFrame:CreateFrame()
+            of:Show()
+            ESFN.OptionsFrame:Refresh()
+        end
     end)
     configBtn:SetPoint("RIGHT", closeBtn, "LEFT", -6, 0)
 
