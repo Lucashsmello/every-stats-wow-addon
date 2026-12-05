@@ -25,6 +25,7 @@ function CombatEngine:Init()
     self.lastFightHPS = 0
     self.lastFightDTPS = 0
     self.enemyClassByGUID = {} -- [guid] = classFile ("ROGUE", "MAGE", etc.)
+    self._enemyClassCount = 0
 
     local function cachePlayerUnitClass(unit)
         if not UnitExists or not UnitExists(unit) then return end
@@ -33,6 +34,13 @@ function CombatEngine:Init()
         if not guid or ESFN.IsSecret(guid) then return end
         local _, classFile = UnitClass and UnitClass(unit)
         if classFile and not ESFN.IsSecret(classFile) then
+            if self.enemyClassByGUID[guid] == nil then
+                self._enemyClassCount = (self._enemyClassCount or 0) + 1
+                if self._enemyClassCount > 500 then
+                    self.enemyClassByGUID = {}
+                    self._enemyClassCount = 1
+                end
+            end
             self.enemyClassByGUID[guid] = classFile
         end
     end

@@ -4,30 +4,29 @@ local _, ESFN = ...
 local SparklineRenderer = {}
 ESFN.SparklineRenderer = SparklineRenderer
 
-function SparklineRenderer.Normalize(values, numBars)
+function SparklineRenderer.Normalize(values, numBars, out)
     numBars = numBars or 12
-    local out = {}
+    out = out or {}
     if not values or #values == 0 then
         for i = 1, numBars do out[i] = 0 end
         return out
     end
 
-    -- Take the most recent numBars samples
-    local startIdx = math.max(1, #values - numBars + 1)
-    local slice = {}
+    local total = #values
+    local startIdx = math.max(1, total - numBars + 1)
+    local count = total - startIdx + 1
     local maxV = 0
-    for i = startIdx, #values do
+    for i = startIdx, total do
         local v = tonumber(values[i]) or 0
-        if v < 0 then v = 0 end
-        slice[#slice + 1] = v
         if v > maxV then maxV = v end
     end
 
-    -- Left-pad with 0 if fewer than numBars
-    local pad = numBars - #slice
+    local pad = numBars - count
     for i = 1, pad do out[i] = 0 end
-    for i = 1, #slice do
-        out[pad + i] = (maxV > 0) and (slice[i] / maxV) or 0
+    for i = 1, count do
+        local v = tonumber(values[startIdx + i - 1]) or 0
+        if v < 0 then v = 0 end
+        out[pad + i] = (maxV > 0) and (v / maxV) or 0
     end
     return out
 end
@@ -47,10 +46,13 @@ function SparklineRenderer.AttachSparkline(parentBtn, numBars)
         tex:SetVertexColor(0.2, 0.85, 1.0, 0.85)
         sf.bars[i] = tex
     end
+    sf:SetPoint("LEFT", parentBtn.fs, "RIGHT", 4, 0)
     sf:Hide()
     parentBtn.sparkFrame = sf
     return sf
 end
+
+local _normBuf = {}
 
 function SparklineRenderer.UpdateSparkline(parentBtn, values, r, g, b)
     if not values then
@@ -58,14 +60,12 @@ function SparklineRenderer.UpdateSparkline(parentBtn, values, r, g, b)
         return 0
     end
     local sf = SparklineRenderer.AttachSparkline(parentBtn, 12)
-    local norm = SparklineRenderer.Normalize(values, 12)
+    local norm = SparklineRenderer.Normalize(values, 12, _normBuf)
     for i = 1, #sf.bars do
         local h = math.max(2, math.floor(norm[i] * 11 + 0.5))
         sf.bars[i]:SetHeight(h)
         sf.bars[i]:SetVertexColor(r or 0.2, g or 0.85, b or 1.0, norm[i] > 0 and 0.9 or 0.25)
     end
-    sf:ClearAllPoints()
-    sf:SetPoint("LEFT", parentBtn.fs, "RIGHT", 4, 0)
     sf:Show()
     return sf:GetWidth() + 4
 end

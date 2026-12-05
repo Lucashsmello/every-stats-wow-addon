@@ -36,6 +36,7 @@ function MovementEngine:Init()
     end
     ESFN.EventBus:RegisterEvent("ZONE_CHANGED_NEW_AREA", onZoneChange)
     ESFN.EventBus:RegisterEvent("ZONE_CHANGED", onZoneChange)
+    onZoneChange()
 
     -- Reset distanceCurrentLevel on level up
     ESFN.EventBus:RegisterEvent("PLAYER_LEVEL_UP", function()
@@ -136,13 +137,9 @@ function MovementEngine:Tick(dt)
         end
     end
 
-    -- Zone playtime tracking
-    local z = GetRealZoneText and GetRealZoneText() or ""
-    if z ~= "" then
-        if z ~= self.currentZone then
-            self.currentZone = z
-            self.zoneEnteredAt = GetTime and GetTime() or 0
-        end
+    -- Zone playtime tracking (updated via ZONE_CHANGED events)
+    local z = self.currentZone
+    if z and z ~= "" then
         ds:AddMapCount("zones", z, dt)
     end
 end

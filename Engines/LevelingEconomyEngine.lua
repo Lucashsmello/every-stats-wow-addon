@@ -37,6 +37,13 @@ function LevelingEconomyEngine:Init()
         local name = UnitName and ESFN.SafeString(UnitName(unit), nil)
         local ctype = UnitCreatureType and ESFN.SafeString(UnitCreatureType(unit), nil)
         if name and name ~= "" and ctype and ctype ~= "" then
+            if self.recentTargetTypes[name] == nil then
+                self._targetTypeCount = (self._targetTypeCount or 0) + 1
+                if self._targetTypeCount > 500 then
+                    self.recentTargetTypes = {}
+                    self._targetTypeCount = 1
+                end
+            end
             self.recentTargetTypes[name] = ctype
         end
     end

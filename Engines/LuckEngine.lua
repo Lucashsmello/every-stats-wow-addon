@@ -31,16 +31,16 @@ function LuckEngine:Init()
         self:OnUnitCombat(unitTarget, eventType, flagText, amount, schoolMask)
     end)
 
-    for i = 1, 40 do
-        local plateUnit = "nameplate" .. i
-        ESFN.EventBus:RegisterUnitEvent("UNIT_COMBAT", plateUnit, function(unitTarget, eventType, flagText, amount, schoolMask)
-            local okSame, isTarget = pcall(UnitIsUnit, plateUnit, "target")
+    ESFN.EventBus:RegisterEvent("UNIT_COMBAT", function(unitTarget, eventType, flagText, amount, schoolMask)
+        if unitTarget and type(unitTarget) == "string" and unitTarget:match("^nameplate") then
+            if IsInGroup and IsInGroup() then return end
+            local okSame, isTarget = pcall(UnitIsUnit, unitTarget, "target")
             if okSame and not ESFN.IsSecret(isTarget) and isTarget then
                 return -- already handled by "target" listener
             end
             self:OnUnitCombat(unitTarget, eventType, flagText, amount, schoolMask)
-        end)
-    end
+        end
+    end)
 
     -- /roll parser (enUS: "Player rolls 78 (1-100)", ptBR: "Player tira 78 (1-100)")
     ESFN.EventBus:RegisterEvent("CHAT_MSG_SYSTEM", function(msg)

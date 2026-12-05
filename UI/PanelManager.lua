@@ -145,45 +145,50 @@ function PanelManager:CreateOrUpdatePanel(panelId, cfg)
             if not btn then
                 btn = CreateFrame("Button", nil, f)
                 btn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+                btn:RegisterForDrag("LeftButton")
                 btn.fs = btn:CreateFontString(nil, "OVERLAY")
                 btn.fs:SetPoint("LEFT", btn, "LEFT", 0, 0)
                 btn.fs:SetJustifyH("LEFT")
+                btn:SetScript("OnEnter", function(selfBtn)
+                    ESFN.TooltipBuilder:ShowForSlot(selfBtn, selfBtn.slot, selfBtn.panelName)
+                end)
+                btn:SetScript("OnLeave", function()
+                    ESFN.TooltipBuilder:Hide()
+                end)
+                btn:SetScript("OnClick", function(selfBtn, mouseBtn)
+                    if mouseBtn == "RightButton" then
+                        if ESFN.OptionsFrame then
+                            ESFN.OptionsFrame:OpenToPanel(selfBtn.panelId)
+                        end
+                    else
+                        if ESFN.Dashboard then
+                            ESFN.Dashboard:Toggle()
+                        end
+                    end
+                end)
+                btn:SetScript("OnDragStart", function(selfBtn)
+                    local pf = selfBtn.panelFrame
+                    if pf and not ESFN.ProfileManager:IsLocked() then pf:StartMoving() end
+                end)
+                btn:SetScript("OnDragStop", function(selfBtn)
+                    local pf = selfBtn.panelFrame
+                    local stopFn = pf and pf:GetScript("OnDragStop")
+                    if stopFn then stopFn(pf) end
+                end)
                 f.metricButtons[i] = btn
             end
             btn.slot = slot
+            btn.panelId = panelId
+            btn.panelName = cfg.name
+            btn.panelFrame = f
             btn.fs:SetFont(fontPath, fontSize, fontFlags)
-            btn:SetScript("OnEnter", function(selfBtn)
-                ESFN.TooltipBuilder:ShowForSlot(selfBtn, selfBtn.slot, cfg.name)
-            end)
-            btn:SetScript("OnLeave", function()
-                ESFN.TooltipBuilder:Hide()
-            end)
-            btn:SetScript("OnClick", function(_, mouseBtn)
-                if mouseBtn == "RightButton" then
-                    if ESFN.OptionsFrame then
-                        ESFN.OptionsFrame:OpenToPanel(panelId)
-                    end
-                else
-                    if ESFN.Dashboard then
-                        ESFN.Dashboard:Toggle()
-                    end
-                end
-            end)
-            -- Pass drag through to parent panel when unlocked
-            btn:RegisterForDrag("LeftButton")
-            btn:SetScript("OnDragStart", function()
-                if not ESFN.ProfileManager:IsLocked() then f:StartMoving() end
-            end)
-            btn:SetScript("OnDragStop", function()
-                local stopFn = f:GetScript("OnDragStop")
-                if stopFn then stopFn(f) end
-            end)
             btn:Show()
         elseif btn then
             btn:Hide()
         end
     end
 
+    f._layoutDirty = true
     f:Show()
     self:RefreshPanel(f)
 end
@@ -280,6 +285,7 @@ function PanelManager:RefreshPanel(f)
     f:SetAlpha(alpha)
 
     local metrics = f.cfg.metrics or {}
+    local needsLayout = f._layoutDirty == true
     for i = 1, #metrics do
         local btn = f.metricButtons[i]
         if btn then
@@ -290,10 +296,20 @@ function PanelManager:RefreshPanel(f)
             else
                 btn.extraWidth = 0
             end
+            local w = math.max(20, math.ceil(btn.fs:GetStringWidth() or 40)) + (btn.extraWidth or 0)
+            local h = math.max(14, math.ceil(btn.fs:GetStringHeight() or 14))
+            if btn._layoutW ~= w or btn._layoutH ~= h then
+                btn._layoutW = w
+                btn._layoutH = h
+                needsLayout = true
+            end
             btn._pendingBar = { ratio = barRatio, r = r, g = g, b = b }
         end
     end
-    self:LayoutPanel(f)
+    if needsLayout then
+        self:LayoutPanel(f)
+        f._layoutDirty = false
+    end
     if ESFN.SparklineRenderer then
         for i = 1, #metrics do
             local btn = f.metricButtons[i]

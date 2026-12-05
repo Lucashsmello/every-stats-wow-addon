@@ -431,13 +431,14 @@ function OptionsFrame:Refresh()
         if not b then
             b = makeBtn(f.panelListContainer, "", 176, 22, nil)
             b:SetPoint("TOPLEFT", 0, -(i - 1) * 25)
+            b:SetScript("OnClick", function(btn)
+                self.selectedPanelId = btn._panelId
+                self:Refresh()
+            end)
             f.panelRowBtns[i] = b
         end
+        b._panelId = id
         b.fs:SetText((cfg.enabled and "|cff00ff00[ON]|r " or "|cff666666[OFF]|r ") .. (cfg.name or id))
-        b:SetScript("OnClick", function()
-            self.selectedPanelId = id
-            self:Refresh()
-        end)
         if b.SetBackdropBorderColor then
             b:SetBackdropBorderColor(id == self.selectedPanelId and 0 or 0.28, id == self.selectedPanelId and 0.85 or 0.35, id == self.selectedPanelId and 1 or 0.45, 1)
         end
@@ -464,49 +465,59 @@ function OptionsFrame:Refresh()
                 row.lbl:SetPoint("LEFT", 2, 0)
                 row.lbl:SetWidth(98)
                 row.lbl:SetJustifyH("LEFT")
-                row.tfBtn = makeBtn(row, "live", 54, 18, nil)
+                row.tfBtn = makeBtn(row, "live", 54, 18, function()
+                    local s = row._slot
+                    if not s then return end
+                    s.timeframe = nextInCycle(TF_CYCLE, s.timeframe or "session")
+                    ESFN.ProfileManager:NotifyChange()
+                    self:Refresh()
+                end)
                 row.tfBtn:SetPoint("LEFT", row.lbl, "RIGHT", 3, 0)
-                row.ciBtn = makeBtn(row, "CI", 38, 18, nil)
+                row.ciBtn = makeBtn(row, "CI", 38, 18, function()
+                    local s = row._slot
+                    if not s then return end
+                    s.showCI = nextInCycle(CI_CYCLE, s.showCI or "inherit")
+                    ESFN.ProfileManager:NotifyChange()
+                    self:Refresh()
+                end)
                 row.ciBtn:SetPoint("LEFT", row.tfBtn, "RIGHT", 2, 0)
-                row.spBtn = makeBtn(row, "Spk", 28, 18, nil)
+                row.spBtn = makeBtn(row, "Spk", 28, 18, function()
+                    local s = row._slot
+                    if not s then return end
+                    s.showSparkline = not s.showSparkline
+                    ESFN.ProfileManager:NotifyChange()
+                    self:Refresh()
+                end)
                 row.spBtn:SetPoint("LEFT", row.ciBtn, "RIGHT", 2, 0)
-                row.barBtn = makeBtn(row, "Bar", 28, 18, nil)
+                row.barBtn = makeBtn(row, "Bar", 28, 18, function()
+                    local s = row._slot
+                    if not s then return end
+                    s.showBar = not s.showBar
+                    ESFN.ProfileManager:NotifyChange()
+                    self:Refresh()
+                end)
                 row.barBtn:SetPoint("LEFT", row.spBtn, "RIGHT", 2, 0)
-                row.delBtn = makeBtn(row, "X", 20, 18, nil)
+                row.delBtn = makeBtn(row, "X", 20, 18, function()
+                    local p = row._selPanel
+                    local idx = row._slotIdx
+                    if p and p.metrics and idx then
+                        table.remove(p.metrics, idx)
+                        ESFN.ProfileManager:NotifyChange()
+                        self:Refresh()
+                    end
+                end)
                 row.delBtn:SetPoint("LEFT", row.barBtn, "RIGHT", 2, 0)
                 f.slotRows[i] = row
             end
+            row._slot = slot
+            row._selPanel = selPanel
+            row._slotIdx = i
             local def = ESFN.Metrics:Get(slot.id)
             row.lbl:SetText(def and def.name or slot.id)
             row.tfBtn.fs:SetText(slot.timeframe or "session")
-            row.tfBtn:SetScript("OnClick", function()
-                slot.timeframe = nextInCycle(TF_CYCLE, slot.timeframe or "session")
-                pm:NotifyChange()
-                self:Refresh()
-            end)
             row.ciBtn.fs:SetText("CI:" .. (slot.showCI or "inh"):sub(1, 3))
-            row.ciBtn:SetScript("OnClick", function()
-                slot.showCI = nextInCycle(CI_CYCLE, slot.showCI or "inherit")
-                pm:NotifyChange()
-                self:Refresh()
-            end)
             row.spBtn.fs:SetText(slot.showSparkline and "|cff00ff00Spk|r" or "|cff666666Spk|r")
-            row.spBtn:SetScript("OnClick", function()
-                slot.showSparkline = not slot.showSparkline
-                pm:NotifyChange()
-                self:Refresh()
-            end)
             row.barBtn.fs:SetText(slot.showBar and "|cff00ff00Bar|r" or "|cff666666Bar|r")
-            row.barBtn:SetScript("OnClick", function()
-                slot.showBar = not slot.showBar
-                pm:NotifyChange()
-                self:Refresh()
-            end)
-            row.delBtn:SetScript("OnClick", function()
-                table.remove(selPanel.metrics, i)
-                pm:NotifyChange()
-                self:Refresh()
-            end)
             row:Show()
         end
     end
@@ -519,24 +530,26 @@ function OptionsFrame:Refresh()
         if not b then
             b = makeBtn(f.pickerChild, "", 232, 20, nil)
             b:SetPoint("TOPLEFT", 0, -(i - 1) * 22)
+            b:SetScript("OnClick", function(btn)
+                local d = btn._def
+                local p = self:GetSelectedPanel()
+                if p and d then
+                    p.metrics = p.metrics or {}
+                    table.insert(p.metrics, {
+                        id = d.id,
+                        timeframe = d.defaultTimeframe or "session",
+                        label = d.shortLabel or d.name,
+                        showCI = "inherit",
+                        colorMode = "dynamic",
+                    })
+                    ESFN.ProfileManager:NotifyChange()
+                    self:Refresh()
+                end
+            end)
             f.pickerBtns[i] = b
         end
+        b._def = def
         b.fs:SetText("+ " .. def.name .. (def.supportsCI and " |cff00d4ff[CI]|r" or ""))
-        b:SetScript("OnClick", function()
-            local p = self:GetSelectedPanel()
-            if p then
-                p.metrics = p.metrics or {}
-                table.insert(p.metrics, {
-                    id = def.id,
-                    timeframe = def.defaultTimeframe or "session",
-                    label = def.shortLabel or def.name,
-                    showCI = "inherit",
-                    colorMode = "dynamic",
-                })
-                pm:NotifyChange()
-                self:Refresh()
-            end
-        end)
         b:Show()
     end
 end

@@ -79,7 +79,12 @@ function RollingWindow:GetBucketRates(unitSeconds, now)
     unitSeconds = unitSeconds or 3600
     now = now or (GetTime and GetTime() or 0)
     self:Prune(now)
-    if not self.firstEventTime then return {} end
+    self._ratesScratch = self._ratesScratch or {}
+    local rates = self._ratesScratch
+    if not self.firstEventTime then
+        for i = #rates, 1, -1 do rates[i] = nil end
+        return rates
+    end
 
     local currentIdx = math.floor(now / self.bucketSeconds)
     local startIdx = math.max(
@@ -95,10 +100,13 @@ function RollingWindow:GetBucketRates(unitSeconds, now)
     end
 
     local scale = unitSeconds / self.bucketSeconds
-    local rates = {}
+    local count = 0
     for idx = startIdx, endIdx do
-        local v = self.buckets[idx] or 0
-        table.insert(rates, v * scale)
+        count = count + 1
+        rates[count] = (self.buckets[idx] or 0) * scale
+    end
+    for i = #rates, count + 1, -1 do
+        rates[i] = nil
     end
     return rates
 end
