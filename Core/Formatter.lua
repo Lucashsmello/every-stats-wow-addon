@@ -112,11 +112,51 @@ function Formatter.OneIn(oneIn)
     end
 end
 
--- CI-aware rate formatter: e.g. "42.5k ± 3.1k" or "42.5k"
+-- Returns true when [low, high] is meaningfully asymmetric around value (e.g. Wilson near 0%/100%,
+-- skewed BCa bootstrap, zero-clamped rate, or nonlinear ETA).
+function Formatter.IsAsymmetricCI(value, low, high, clamped)
+    if clamped then return true end
+    if not value or not low or not high then return false end
+    if high == math.huge or low == math.huge or low == -math.huge then return true end
+    local width = high - low
+    if width <= 1e-12 then return false end
+    if value < low or value > high then return true end
+    local upper = high - value
+    local lower = value - low
+    return (math.abs(upper - lower) / width) > 0.15
+end
+
+-- Standardized tooltip label describing CI level, method, and sample size
+function Formatter.CIMethodLabel(ci, prefix)
+    local lvl = (ci and ci.level) or 95
+    local n = (ci and ci.n) or 0
+    local pre = (prefix and prefix ~= "") and (prefix .. " ") or ""
+    local method = ci and ci.method or "student_t"
+    if method == "bootstrap_bca" then
+        return string.format("%s%d%% BCa Bootstrap CI (n=%d, B=%d)", pre, lvl, n, ci.resamples or 400)
+    elseif method == "student_t_fallback" then
+        return string.format("%s%d%% Student-t CI (n=%d, BCa min n=%d)", pre, lvl, n, ESFN.StatsMath and ESFN.StatsMath.BOOTSTRAP_MIN_N or 8)
+    elseif method == "session_student_t" then
+        return string.format("%s%d%% Session Student-t CI (n=%d)", pre, lvl, n)
+    elseif method == "wilson" then
+        return string.format("%s%d%% Wilson CI (n=%d)", pre, lvl, n)
+    elseif method == "uniform_z" then
+        return string.format("%s%d%% Uniform CI (n=%d)", pre, lvl, n)
+    else
+        return string.format("%s%d%% Student-t CI (n=%d)", pre, lvl, n)
+    end
+end
+
+-- CI-aware rate formatter: adaptive "42.5k ± 3.1k" (symmetric) or "42.5k [37.0k–51.2k]" (asymmetric)
 function Formatter.WithRateCI(value, ci, showCI, unitSuffix, decimals)
-    local base = Formatter.ShortNumber(value, decimals or 1)
-    if showCI and ci and ci.ready and ci.margin and ci.margin > 0 then
-        base = base .. " ± " .. Formatter.ShortNumber(ci.margin, decimals or 1)
+    local d = decimals or 1
+    local base = Formatter.ShortNumber(value, d)
+    if showCI and ci and ci.ready and ci.low ~= nil and ci.high ~= nil and (ci.high > ci.low or ci.high == math.huge) then
+        if Formatter.IsAsymmetricCI(value, ci.low, ci.high, ci.clamped) then
+            base = base .. " [" .. Formatter.ShortNumber(ci.low, d) .. "–" .. Formatter.ShortNumber(ci.high, d) .. "]"
+        elseif ci.margin and ci.margin > 0 then
+            base = base .. " ± " .. Formatter.ShortNumber(ci.margin, d)
+        end
     end
     if unitSuffix and unitSuffix ~= "" then
         return base .. unitSuffix
@@ -124,21 +164,44 @@ function Formatter.WithRateCI(value, ci, showCI, unitSuffix, decimals)
     return base
 end
 
--- CI-aware proportion formatter (expects 0..100 pct or 0..1 ci): e.g. "24.8% ± 2.9%"
+-- CI-aware proportion formatter (expects 0..100 pct and 0..1 wilsonCI)
 function Formatter.WithPercentCI(pct, wilsonCI, showCI, decimals)
-    decimals = decimals or 1
-    local base = Formatter.Percent(pct, decimals)
-    if showCI and wilsonCI and wilsonCI.ready and wilsonCI.margin and wilsonCI.margin > 0 then
-        return base .. " ± " .. Formatter.Percent(wilsonCI.margin * 100, decimals)
+    local d = decimals or 1
+    local base = Formatter.Percent(pct, d)
+    if showCI and wilsonCI and wilsonCI.ready and wilsonCI.low ~= nil and wilsonCI.high ~= nil and wilsonCI.high > wilsonCI.low then
+        local lowPct = wilsonCI.low * 100
+        local highPct = wilsonCI.high * 100
+        if Formatter.IsAsymmetricCI(pct, lowPct, highPct, wilsonCI.clamped) then
+            return base .. " [" .. Formatter.Percent(lowPct, d) .. "–" .. Formatter.Percent(highPct, d) .. "]"
+        elseif wilsonCI.margin and wilsonCI.margin > 0 then
+            return base .. " ± " .. Formatter.Percent(wilsonCI.margin * 100, d)
+        end
     end
     return base
 end
 
--- CI-aware duration formatter: e.g. "1h 12m ± 8m"
+-- CI-aware duration formatter: adaptive "1h 12m ± 8m" or "1h 12m [58m–1h 31m]" / "1h 12m [58m–∞]"
 function Formatter.WithDurationCI(seconds, etaCI, showCI)
     local base = Formatter.Duration(seconds)
-    if showCI and etaCI and etaCI.ready and etaCI.margin and etaCI.margin > 1 then
-        return base .. " ± " .. Formatter.Duration(etaCI.margin)
+    if showCI and etaCI and etaCI.ready and etaCI.low ~= nil and etaCI.high ~= nil then
+        if etaCI.unboundedHigh or etaCI.high == math.huge or Formatter.IsAsymmetricCI(seconds, etaCI.low, etaCI.high, etaCI.clamped) then
+            return base .. " [" .. Formatter.Duration(etaCI.low) .. "–" .. Formatter.Duration(etaCI.high) .. "]"
+        elseif etaCI.margin and etaCI.margin > 1 then
+            return base .. " ± " .. Formatter.Duration(etaCI.margin)
+        end
+    end
+    return base
+end
+
+-- CI-aware gold rate formatter
+function Formatter.WithGoldCI(copper, ci, showCI)
+    local base = Formatter.Gold(copper, true)
+    if showCI and ci and ci.ready and ci.low ~= nil and ci.high ~= nil and (ci.high > ci.low or ci.high == math.huge) then
+        if Formatter.IsAsymmetricCI(copper, ci.low, ci.high, ci.clamped) then
+            return base .. " [" .. Formatter.Gold(ci.low, true) .. "–" .. Formatter.Gold(ci.high, true) .. "]"
+        elseif ci.margin and ci.margin > 0 then
+            return base .. " ± " .. Formatter.Gold(ci.margin, true)
+        end
     end
     return base
 end

@@ -550,7 +550,7 @@ function OptionsFrame:CreateFrame()
 
     local ciDesc = ciCard:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     ciDesc:SetPoint("TOPLEFT", 14, -32)
-    ciDesc:SetText("Configure global Confidence Interval display and optional Bootstrap percentile resampling (higher B = smoother CI, higher CPU).")
+    ciDesc:SetText("Student's t parametric CIs + optional BCa Bootstrap resampling (auto-activates at n >= 8; higher B = smoother CI, higher CPU).")
 
     f.ciToggleBtn = makeBtn(ciCard, "Global CI: ON", 115, 22, function()
         local pm = ESFN.ProfileManager

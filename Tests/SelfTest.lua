@@ -22,29 +22,54 @@ function SelfTest:RunAll()
         end
     end
 
-    -- 1. StatsMath: NormalCDF, RateCI, WilsonCI, ETACI
+    -- 1. StatsMath: NormalCDF, NormalInvCDF, GetT, RateCI, BootstrapRateCI, WelfordRateCI, WilsonCI, RollMeanCI, ETACI
     local SM = ESFN.StatsMath
     check("NormalCDF(0) == 0.5", approxEqual(SM.NormalCDF(0), 0.5, 1e-5))
     check("NormalCDF(1.96) ~= 0.975", approxEqual(SM.NormalCDF(1.96), 0.975, 1e-3))
     check("NormalCDF(-1.96) ~= 0.025", approxEqual(SM.NormalCDF(-1.96), 0.025, 1e-3))
+    check("NormalInvCDF round-trip (+1.96)", approxEqual(SM.NormalInvCDF(SM.NormalCDF(1.96)), 1.96, 1e-4))
+    check("NormalInvCDF round-trip (-2.5)", approxEqual(SM.NormalInvCDF(SM.NormalCDF(-2.5)), -2.5, 1e-4))
 
-    local rci = SM.RateCI({ 100, 110, 90, 105, 95 }, 95, true)
-    check("RateCI ready", rci.ready == true)
+    check("GetT(95, 2) ~= 4.3027", approxEqual(SM.GetT(95, 2), 4.30265, 1e-4))
+    check("GetT(95, 5) ~= 2.5706", approxEqual(SM.GetT(95, 5), 2.57058, 1e-4))
+    check("GetT(95, 100) ~= 1.9840", approxEqual(SM.GetT(95, 100), 1.98397, 1e-3))
+
+    local sample5 = { 100, 110, 90, 105, 95 }
+    local rci = SM.ParametricRateCI(sample5, 95, true)
+    check("RateCI ready & student_t", rci.ready == true and rci.method == "student_t")
     check("RateCI mean == 100", approxEqual(rci.value, 100, 1e-3))
-    check("RateCI bounds surround mean", rci.low < 100 and rci.high > 100)
+    local expectedTMargin = SM.GetT(95, 4) * (rci.std / math.sqrt(5))
+    check("RateCI uses Student-t margin", approxEqual(rci.margin, expectedTMargin, 1e-3))
+    check("RateCI wider than normal z at n=5", rci.margin > SM.GetZ(95) * (rci.std / math.sqrt(5)))
 
-    local bci = SM.BootstrapRateCI({ 100, 120, 80, 110, 90, 130, 70 }, 95, true, 300)
-    check("BootstrapRateCI ready", bci.ready == true and bci.method == "bootstrap")
+    -- Small-n bootstrap auto-falls back to Student's t for n < 8
+    local bciSmall = SM.BootstrapRateCI({ 100, 120, 80, 110, 90 }, 95, true, 300)
+    check("BootstrapRateCI falls back to Student-t for n<8", bciSmall.ready == true and bciSmall.method == "student_t_fallback")
+
+    -- n >= 8 uses BCa bootstrap
+    local bci = SM.BootstrapRateCI({ 100, 120, 80, 110, 90, 130, 70, 105, 95, 115 }, 95, true, 400)
+    check("BootstrapRateCI uses BCa for n>=8", bci.ready == true and bci.method == "bootstrap_bca")
     check("BootstrapRateCI bounds surround mean", bci.low < bci.value and bci.high > bci.value)
 
+    -- Zero-clamping marks clamped=true and updates margin
+    local clampedCI = SM.ParametricRateCI({ 0, 0, 100, 0, 50 }, 95, true)
+    check("Clamped RateCI sets low==0 and clamped==true", clampedCI.ready == true and clampedCI.low == 0 and clampedCI.clamped == true)
+    check("Clamped RateCI margin matches half-width", approxEqual(clampedCI.margin, (clampedCI.high - clampedCI.low) * 0.5, 1e-4))
+
     local wci = SM.WilsonCI(25, 100, 95)
-    check("WilsonCI ready", wci.ready == true)
+    check("WilsonCI ready & method", wci.ready == true and wci.method == "wilson")
     check("WilsonCI p == 0.25", approxEqual(wci.p, 0.25, 1e-4))
     check("WilsonCI bounds in (0.17, 0.35)", wci.low > 0.17 and wci.high < 0.35)
+
+    local rollCI = SM.RollMeanCI(50.5, 10, 100, 95)
+    check("RollMeanCI ready & discrete uniform", rollCI.ready == true and rollCI.method == "uniform_z" and rollCI.low < 50.5 and rollCI.high > 50.5)
 
     local eci = SM.ETACI(1000, { value = 1000, low = 800, high = 1200, n = 5, level = 95, ready = true })
     check("ETACI point == 3600s", approxEqual(eci.value, 3600, 1))
     check("ETACI fast < point < slow", eci.low < eci.value and eci.high > eci.value)
+
+    local eciUnbounded = SM.ETACI(1000, { value = 500, low = 0, high = 1200, n = 5, level = 95, ready = true, clamped = true })
+    check("ETACI unbounded high when rate low==0", eciUnbounded.ready == true and eciUnbounded.unboundedHigh == true and eciUnbounded.high == math.huge and eciUnbounded.low < eciUnbounded.value)
 
     -- 2. LuckMath: Poisson-Binomial Z, Uniform Roll Z, Stouffer Combine, Tiers
     local LM = ESFN.LuckMath
@@ -81,20 +106,52 @@ function SelfTest:RunAll()
     local nc = PM.NextCastOdds(0.2, 0.05, 3) -- 1 - 0.8^3 = 0.488
     check("NextCastOdds(20%, 3 casts) == 0.488", approxEqual(nc.atLeastOneCrit, 0.488, 1e-4))
 
-    -- 4. RollingWindow
-    local rw = ESFN.RollingWindow.New(300, 60)
-    rw:Add(100, 100)
-    rw:Add(200, 160)
-    rw:Add(300, 220)
-    check("RollingWindow total == 600", rw:GetTotal(230) == 600)
-    local rates = rw:GetBucketRates(3600, 255)
-    check("RollingWindow returns >= 3 bucket rates", #rates >= 3)
+    -- DingProbability bucket scaling: 60s bucket std is scaled down by sqrt(60/3600) vs 3600s bucket
+    local pDing60 = PM.DingProbability(8000, 10000, 6000, 1.0, 60)
+    local pDing3600 = PM.DingProbability(8000, 10000, 6000, 1.0, 3600)
+    check("DingProbability scales bucket std properly", pDing60 > 0.99 and pDing3600 < 0.70)
 
-    -- 5. Formatter
+    -- 4. RollingWindow: boundary trimming + O(1) session Welford
+    local rw = ESFN.RollingWindow.New(300, 60)
+    rw:Add(100, 65)   -- bucket 1 (nearly full: 55s remaining >= 30s)
+    rw:Add(200, 125)  -- bucket 2
+    rw:Add(300, 185)  -- bucket 3
+    check("RollingWindow total == 600", rw:GetTotal(230) == 600)
+    local rates = rw:GetBucketRates(3600, 235) -- bucket 3 is 55/60 elapsed -> included
+    check("RollingWindow returns 3 bucket rates", #rates == 3)
+
+    -- Partial first bucket (<50% covered) is excluded from GetBucketRates
+    local rwPart = ESFN.RollingWindow.New(300, 60)
+    rwPart:Add(50, 110)  -- bucket 1 has only 10s left (<30s) -> excluded
+    rwPart:Add(100, 125) -- bucket 2
+    rwPart:Add(200, 185) -- bucket 3
+    rwPart:Add(300, 245) -- bucket 4
+    local partRates = rwPart:GetBucketRates(3600, 295)
+    check("RollingWindow excludes partial first bucket", #partRates == 3 and approxEqual(partRates[1], 6000, 1e-3))
+
+    -- Session Welford matches exact SampleMeanStd across closed buckets including idle zero gaps
+    local rwSess = ESFN.RollingWindow.New(180, 60)
+    rwSess:Add(10, 60)  -- bucket 1 = 10
+    rwSess:Add(20, 120) -- bucket 2 = 20
+    -- bucket 3 = 0 (idle gap)
+    rwSess:Add(50, 240) -- bucket 4 = 50
+    local sessCI = rwSess:GetSessionRateCI(60, 95, true, 300) -- closes buckets 1, 2, 3, 4
+    local expMean, expStd = SM.SampleMeanStd({ 10, 20, 0, 50 })
+    check("Session Welford n==4", sessCI.ready == true and sessCI.n == 4 and sessCI.method == "session_student_t")
+    check("Session Welford mean & std exact", approxEqual(sessCI.value, expMean, 1e-4) and approxEqual(sessCI.std, expStd, 1e-4))
+
+    -- 5. Formatter: adaptive symmetric ± vs asymmetric [low-high]
     local F = ESFN.Formatter
     check("Formatter.ShortNumber(42500) == 42.5k", F.ShortNumber(42500, 1) == "42.5k")
     check("Formatter.Duration(3665) == 1h 1m", F.Duration(3665) == "1h 1m")
     check("Formatter.OneIn(412) == 1 in 412", F.OneIn(412) == "1 in 412")
+    local wZero = SM.WilsonCI(0, 10, 95)
+    local fmtZero = F.WithPercentCI(0, wZero, true, 1)
+    check("Wilson at 0/10 formats asymmetrically as [0.0%–...]", fmtZero:find("%[0%.0%%") ~= nil and fmtZero:find("±") == nil, fmtZero)
+    local fmtSym = F.WithRateCI(100, rci, true, "", 1)
+    check("Symmetric RateCI formats with ±", fmtSym:find("±") ~= nil, fmtSym)
+    local fmtEtaInf = F.WithDurationCI(7200, eciUnbounded, true)
+    check("Unbounded ETACI formats with ∞", fmtEtaInf:find("∞") ~= nil and fmtEtaInf:find("%[") ~= nil, fmtEtaInf)
 
     -- 6. Serializer round-trip & checksum tamper detection
     local sample = {

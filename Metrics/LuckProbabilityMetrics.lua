@@ -50,7 +50,7 @@ M:Register({
             { "Crit Z-Score", ready and string.format("%s (%.1f%%ile)", F.ZScore(z), pct) or "Warming up" },
         }
         if ci.ready then
-            lines[#lines + 1] = { string.format("Wilson %d%% CI", ciLevel), string.format("[%.1f%% – %.1f%%]", ci.low * 100, ci.high * 100) }
+            lines[#lines + 1] = { F.CIMethodLabel(ci), string.format("[%.1f%% – %.1f%%]", ci.low * 100, ci.high * 100) }
         end
         return lines
     end,
@@ -88,22 +88,32 @@ M:Register({
         local avgMax = (b.rollMaxSum and b.rollMaxSum > 0) and (b.rollMaxSum / n) or 100
         local z, _, ready = ESFN.LuckMath.UniformRollZ(b.rollSum, n, avgMax)
         local _, r, g, bc = ESFN.LuckMath.GetTier(z, ready)
-        if showCI and n >= 3 then
-            local zCrit = ESFN.StatsMath.GetZ(ciLevel)
-            local margin = zCrit * (avgMax / math.sqrt(12 * n))
-            return string.format("Avg %.1f ± %.1f (%d)", avg, margin, n), r, g, bc, avg
+        local ci = ESFN.StatsMath.RollMeanCI(avg, n, avgMax, ciLevel)
+        if showCI and ci.ready then
+            if F.IsAsymmetricCI(avg, ci.low, ci.high, ci.clamped) then
+                return string.format("Avg %.1f [%.1f–%.1f] (%d)", avg, ci.low, ci.high, n), r, g, bc, avg
+            end
+            return string.format("Avg %.1f ± %.1f (%d)", avg, ci.margin, n), r, g, bc, avg
         end
         return string.format("Avg %.1f (%d)", avg, n), r, g, bc, avg
     end,
-    tooltip = function(tf)
+    tooltip = function(tf, _, ciLevel)
         local b = ESFN.DataStore:GetBucket(tf)
-        local z, pct, ready = ESFN.LuckMath.UniformRollZ(b.rollSum, b.rollCount, 100)
-        return {
-            { "Total Rolls", tostring(b.rollCount or 0) },
-            { "Average vs Expected (50.5)", b.rollCount > 0 and string.format("%.2f vs 50.5", b.rollSum / b.rollCount) or "—" },
+        local n = b.rollCount or 0
+        local avgMax = (n > 0 and b.rollMaxSum and b.rollMaxSum > 0) and (b.rollMaxSum / n) or 100
+        local avg = n > 0 and (b.rollSum / n) or 0
+        local z, pct, ready = ESFN.LuckMath.UniformRollZ(b.rollSum, n, avgMax)
+        local ci = ESFN.StatsMath.RollMeanCI(avg, n, avgMax, ciLevel)
+        local lines = {
+            { "Total Rolls", tostring(n) },
+            { string.format("Average vs Expected (%.1f)", (avgMax + 1) * 0.5), n > 0 and string.format("%.2f vs %.1f", avg, (avgMax + 1) * 0.5) or "—" },
             { "Roll Z-Score", ready and string.format("%s (%.1f%%ile)", F.ZScore(z), pct) or "n < 3" },
             { "Group Wins vs Expected", string.format("%d vs %.1f", b.groupRollWins or 0, b.groupRollExpectedWins or 0) },
         }
+        if ci.ready then
+            lines[#lines + 1] = { F.CIMethodLabel(ci), string.format("[%.1f – %.1f]", ci.low, ci.high) }
+        end
+        return lines
     end,
 })
 
@@ -117,15 +127,21 @@ M:Register({
         local ci = ESFN.StatsMath.WilsonCI(totalAvoid, b.avoidAttempts, ciLevel)
         return F.WithPercentCI(pct, ci, showCI, 1), 1.0, 0.65, 0.35
     end,
-    tooltip = function(tf)
+    tooltip = function(tf, _, ciLevel)
         local b = ESFN.DataStore:GetBucket(tf)
-        return {
+        local totalAvoid = (b.avoidMisses or 0) + (b.avoidDodges or 0) + (b.avoidParries or 0) + (b.avoidResists or 0)
+        local ci = ESFN.StatsMath.WilsonCI(totalAvoid, b.avoidAttempts or 0, ciLevel)
+        local lines = {
             { "Attempts", tostring(b.avoidAttempts or 0) },
             { "Misses", tostring(b.avoidMisses or 0) },
             { "Dodges", tostring(b.avoidDodges or 0) },
             { "Parries", tostring(b.avoidParries or 0) },
             { "Resists", tostring(b.avoidResists or 0) },
         }
+        if ci.ready then
+            lines[#lines + 1] = { F.CIMethodLabel(ci), string.format("[%.1f%% – %.1f%%]", ci.low * 100, ci.high * 100) }
+        end
+        return lines
     end,
 })
 
@@ -184,15 +200,16 @@ M:Register({
         if rem <= 0 then return "Max", 0.65, 0.65, 0.65 end
         local rate, ci = ESFN.LevelingEconomyEngine:GetXPRateAndCI(tf)
         if rate <= 0 then return "0.0%", 0.65, 0.65, 0.65 end
-        local p1h = ESFN.ProbabilityMath.DingProbability(rem, rate, ci.std, 1.0)
+        local p1h = ESFN.ProbabilityMath.DingProbability(rem, rate, ci.std, 1.0, ci.bucketSeconds or 60)
         return F.Percent(p1h * 100, 1), 0.7, 0.55, 1.0
     end,
     tooltip = function(tf)
         local rem = (UnitXPMax and UnitXPMax("player") or 0) - (UnitXP and UnitXP("player") or 0)
         local rate, ci = ESFN.LevelingEconomyEngine:GetXPRateAndCI(tf)
-        local p30 = ESFN.ProbabilityMath.DingProbability(rem, rate, ci.std, 0.5)
-        local p60 = ESFN.ProbabilityMath.DingProbability(rem, rate, ci.std, 1.0)
-        local p120 = ESFN.ProbabilityMath.DingProbability(rem, rate, ci.std, 2.0)
+        local bSec = ci.bucketSeconds or 60
+        local p30 = ESFN.ProbabilityMath.DingProbability(rem, rate, ci.std, 0.5, bSec)
+        local p60 = ESFN.ProbabilityMath.DingProbability(rem, rate, ci.std, 1.0, bSec)
+        local p120 = ESFN.ProbabilityMath.DingProbability(rem, rate, ci.std, 2.0, bSec)
         return {
             { "Ding within 30 min", F.Percent(p30 * 100, 1) },
             { "Ding within 1 hour", F.Percent(p60 * 100, 1) },

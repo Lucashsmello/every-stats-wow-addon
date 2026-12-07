@@ -24,6 +24,9 @@ function CombatEngine:Init()
     self.lastFightDPS = 0
     self.lastFightHPS = 0
     self.lastFightDTPS = 0
+    self.lastFightDPSBuckets = nil
+    self.lastFightHPSBuckets = nil
+    self.lastFightDTPSBuckets = nil
     self.enemyClassByGUID = {} -- [guid] = classFile ("ROGUE", "MAGE", etc.)
     self._enemyClassCount = 0
 
@@ -56,6 +59,14 @@ function CombatEngine:Init()
     ESFN.EventBus:RegisterEvent("PLAYER_REGEN_ENABLED", function()
         self.inCombat = false
         self.lastFightDuration = math.max(1, (GetTime and GetTime() or 0) - (self.combatStartedAt or 0))
+        local function copyRates(src)
+            local dst = {}
+            for i = 1, #src do dst[i] = src[i] end
+            return dst
+        end
+        self.lastFightDPSBuckets = copyRates(self.dpsWin:GetBucketRates(1))
+        self.lastFightHPSBuckets = copyRates(self.hpsWin:GetBucketRates(1))
+        self.lastFightDTPSBuckets = copyRates(self.dtpsWin:GetBucketRates(1))
         if C_Timer and C_Timer.After then
             C_Timer.After(0.4, function() self:FlushPendingMeterSessions() end)
             C_Timer.After(1.2, function() self:FlushPendingMeterSessions() end)
@@ -167,6 +178,16 @@ function CombatEngine:ResetRolling()
     self.pendingMeterSessions = {}
     self.meterActiveForType = {}
     self._lastAttackerIsPlayer = false
+    self.lastFightDPSBuckets = nil
+    self.lastFightHPSBuckets = nil
+    self.lastFightDTPSBuckets = nil
+end
+
+function CombatEngine:GetLastFightDPSCI(ciLevel)
+    if not self.lastFightDPSBuckets or #self.lastFightDPSBuckets < 3 then
+        return { value = self.lastFightDPS or 0, low = self.lastFightDPS or 0, high = self.lastFightDPS or 0, margin = 0, std = 0, n = self.lastFightDPSBuckets and #self.lastFightDPSBuckets or 0, level = ciLevel or 95, ready = false, method = "student_t" }
+    end
+    return ESFN.StatsMath.RateCI(self.lastFightDPSBuckets, ciLevel, true)
 end
 
 function CombatEngine:RecordAction()

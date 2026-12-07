@@ -45,11 +45,35 @@ M:Register({
         local b = ESFN.DataStore:GetBucket(tf)
         local avgYps = (b.timeMoving > 0) and (b.distanceYards / b.timeMoving) or 0
         local avgPct = (avgYps / 7.0) * 100
-        local ci = ESFN.StatsMath.RateCI(ESFN.MovementEngine.speedSamples:GetBucketRates(1), ciLevel, true)
-        if showCI and ci.ready then
+        local ci = ESFN.MovementEngine:GetAvgMovingSpeedCI(tf, ciLevel)
+        if showCI and ci and ci.ready then
+            local lowPct = (ci.low / 7.0) * 100
+            local highPct = (ci.high / 7.0) * 100
+            if F.IsAsymmetricCI(avgPct, lowPct, highPct, ci.clamped) then
+                return string.format("%.0f%% [%.0f%%–%.0f%%]", avgPct, lowPct, highPct), 0.7, 0.95, 1
+            end
             return string.format("%.0f%% ± %.0f%%", avgPct, (ci.margin / 7.0) * 100), 0.7, 0.95, 1
         end
         return string.format("%.0f%%", avgPct), 0.7, 0.95, 1
+    end,
+    tooltip = function(tf, _, ciLevel)
+        local b = ESFN.DataStore:GetBucket(tf)
+        local avgYps = (b.timeMoving > 0) and (b.distanceYards / b.timeMoving) or 0
+        local avgPct = (avgYps / 7.0) * 100
+        local ci = ESFN.MovementEngine:GetAvgMovingSpeedCI(tf, ciLevel)
+        local prefix = nil
+        if tf == "alltime" or tf == "account" then
+            ci = ESFN.MovementEngine:GetAvgMovingSpeedCI("rolling5m", ciLevel)
+            prefix = "5m Rolling"
+        end
+        local lines = {
+            { "Avg Moving Speed (" .. tf .. ")", string.format("%.1f%% (%.2f yds/s)", avgPct, avgYps) },
+            { "Time Moving", F.Duration(b.timeMoving or 0) },
+        }
+        if ci and ci.ready then
+            lines[#lines + 1] = { F.CIMethodLabel(ci, prefix), string.format("[%.0f%% – %.0f%%]", (ci.low / 7.0) * 100, (ci.high / 7.0) * 100) }
+        end
+        return lines
     end,
 })
 
@@ -95,14 +119,33 @@ M:Register({
     format = function(tf, showCI, ciLevel)
         local b = ESFN.DataStore:GetBucket(tf)
         local jpm
-        if tf == "live" or tf == "rolling5m" or tf == "rolling15m" then
+        if tf == "live" or tf == "rolling5m" or tf == "rolling15m" or tf == "rolling60m" then
             jpm = ESFN.MovementEngine.jumpWindow5m:GetRate(60)
             local ci = ESFN.StatsMath.RateCI(ESFN.MovementEngine.jumpWindow5m:GetBucketRates(60), ciLevel, true)
             return F.WithRateCI(jpm, ci, showCI, "/m", 1), 1.0, 0.9, 0.4
+        elseif tf == "session" then
+            local elapsedMin = (b.elapsed or 0) / 60
+            jpm = (elapsedMin > 0) and ((b.jumps or 0) / elapsedMin) or 0
+            local ci = ESFN.MovementEngine.jumpWindow5m:GetSessionRateCI(60, ciLevel, true)
+            return string.format("%s (%s)", F.ShortNumber(b.jumps or 0, 0), F.WithRateCI(jpm, ci, showCI, "/m", 1)), 1.0, 0.9, 0.4
         end
         local elapsedMin = (b.elapsed or 0) / 60
         jpm = (elapsedMin > 0) and ((b.jumps or 0) / elapsedMin) or 0
         return string.format("%s (%.1f/m)", F.ShortNumber(b.jumps or 0, 0), jpm), 1.0, 0.9, 0.4
+    end,
+    tooltip = function(tf, _, ciLevel)
+        local b = ESFN.DataStore:GetBucket(tf)
+        local me = ESFN.MovementEngine
+        local ci = (tf == "session") and me.jumpWindow5m:GetSessionRateCI(60, ciLevel, true) or ESFN.StatsMath.RateCI(me.jumpWindow5m:GetBucketRates(60), ciLevel, true)
+        local prefix = (tf == "alltime" or tf == "account") and "5m Rolling" or nil
+        local lines = {
+            { "Total Jumps (" .. tf .. ")", tostring(b.jumps or 0) },
+            { "5m Rolling Jumps/min", string.format("%.1f/m", me.jumpWindow5m:GetRate(60)) },
+        }
+        if ci and ci.ready then
+            lines[#lines + 1] = { F.CIMethodLabel(ci, prefix), string.format("[%s – %s]/m", F.ShortNumber(ci.low, 1), F.ShortNumber(ci.high, 1)) }
+        end
+        return lines
     end,
 })
 

@@ -6,7 +6,7 @@ local CAT = ESFN.L["CAT_LEVELING"]
 M:Register({
     id = "xp.per_hour", name = "XP / Hour", shortLabel = "XP/h", category = CAT, defaultTimeframe = "rolling15m", supportsCI = true,
     format = function(tf, showCI, ciLevel)
-        local rate, ci = ESFN.LevelingEconomyEngine:GetXPRateAndCI(tf)
+        local rate, ci = ESFN.LevelingEconomyEngine:GetXPRateAndCI(tf, ciLevel)
         return F.WithRateCI(rate, ci, showCI, "", 1), 0.72, 0.48, 1.0, rate
     end,
     sparkline = function()
@@ -20,12 +20,13 @@ M:Register({
     end,
     tooltip = function(tf, _, ciLevel)
         local le = ESFN.LevelingEconomyEngine
-        local r5, ci5 = le:GetXPRateAndCI("rolling5m")
-        local r15, ci15 = le:GetXPRateAndCI("rolling15m")
-        local r60 = le:GetXPRateAndCI("rolling60m")
-        local rSess = le:GetXPRateAndCI("session")
-        local rMob = le:GetMobXPRateAndCI("session")
-        local rQuest = le:GetQuestXPRateAndCI("session")
+        local r5 = le:GetXPRateAndCI("rolling5m", ciLevel)
+        local r15, ci15 = le:GetXPRateAndCI("rolling15m", ciLevel)
+        local r60 = le:GetXPRateAndCI("rolling60m", ciLevel)
+        local rSess, ciSess = le:GetXPRateAndCI("session", ciLevel)
+        local rMob = le:GetMobXPRateAndCI("session", ciLevel)
+        local rQuest = le:GetQuestXPRateAndCI("session", ciLevel)
+        local _, activeCI = le:GetXPRateAndCI(tf, ciLevel)
         local b = ESFN.DataStore:GetBucket("session")
         local lines = {
             { "5m Rolling XP/hr", F.ShortNumber(r5, 1) },
@@ -36,10 +37,15 @@ M:Register({
             { "Quest-Only XP/hr (Session)", F.ShortNumber(rQuest, 1) },
             { "Session XP Gained", F.ShortNumber(b.xpGained or 0, 1) },
         }
-        if ci15.ready then
-            lines[#lines + 1] = { string.format("%d%% CI (n=%d)", ciLevel, ci15.n), string.format("[%s – %s]", F.ShortNumber(ci15.low, 1), F.ShortNumber(ci15.high, 1)) }
+        local dispCI = (tf == "alltime" or tf == "account") and ci15 or activeCI
+        local prefix = (tf == "alltime" or tf == "account") and "15m Rolling" or nil
+        if dispCI and dispCI.ready then
+            lines[#lines + 1] = { F.CIMethodLabel(dispCI, prefix), string.format("[%s – %s]", F.ShortNumber(dispCI.low, 1), F.ShortNumber(dispCI.high, 1)) }
         else
-            lines[#lines + 1] = { string.format("%d%% CI", ciLevel), "Warming up (<3 buckets)" }
+            lines[#lines + 1] = { string.format("%d%% CI", ciLevel or 95), "Warming up (<3 buckets)" }
+        end
+        if tf ~= "session" and ciSess and ciSess.ready then
+            lines[#lines + 1] = { F.CIMethodLabel(ciSess), string.format("[%s – %s]", F.ShortNumber(ciSess.low, 1), F.ShortNumber(ciSess.high, 1)) }
         end
         return lines
     end,
@@ -48,7 +54,7 @@ M:Register({
 M:Register({
     id = "xp.mobs_per_hour", name = "Mob-Only XP / Hour", shortLabel = "MobXP/h", category = CAT, defaultTimeframe = "rolling15m", supportsCI = true,
     format = function(tf, showCI, ciLevel)
-        local rate, ci = ESFN.LevelingEconomyEngine:GetMobXPRateAndCI(tf)
+        local rate, ci = ESFN.LevelingEconomyEngine:GetMobXPRateAndCI(tf, ciLevel)
         return F.WithRateCI(rate, ci, showCI, "", 1), 0.85, 0.55, 1.0, rate
     end,
     sparkline = function()
@@ -56,8 +62,9 @@ M:Register({
     end,
     tooltip = function(tf, _, ciLevel)
         local le = ESFN.LevelingEconomyEngine
-        local r15, ci15 = le:GetMobXPRateAndCI("rolling15m")
-        local rSess = le:GetMobXPRateAndCI("session")
+        local r15, ci15 = le:GetMobXPRateAndCI("rolling15m", ciLevel)
+        local rSess = le:GetMobXPRateAndCI("session", ciLevel)
+        local _, activeCI = le:GetMobXPRateAndCI(tf, ciLevel)
         local b = ESFN.DataStore:GetBucket(tf)
         local lines = {
             { "15m Rolling Mob XP/hr", F.ShortNumber(r15, 1) },
@@ -65,8 +72,10 @@ M:Register({
             { "Total Mob XP (" .. tf .. ")", F.ShortNumber(b.killXP or 0, 1) },
             { "Avg XP / Mob", (b.killXPCount or 0) > 0 and F.ShortNumber(b.killXP / b.killXPCount, 0) or "—" },
         }
-        if ci15.ready then
-            lines[#lines + 1] = { string.format("%d%% CI (n=%d)", ciLevel, ci15.n), string.format("[%s – %s]", F.ShortNumber(ci15.low, 1), F.ShortNumber(ci15.high, 1)) }
+        local dispCI = (tf == "alltime" or tf == "account") and ci15 or activeCI
+        local prefix = (tf == "alltime" or tf == "account") and "15m Rolling" or nil
+        if dispCI and dispCI.ready then
+            lines[#lines + 1] = { F.CIMethodLabel(dispCI, prefix), string.format("[%s – %s]", F.ShortNumber(dispCI.low, 1), F.ShortNumber(dispCI.high, 1)) }
         end
         return lines
     end,
@@ -93,7 +102,7 @@ M:Register({
 M:Register({
     id = "xp.quests_per_hour", name = "Quest-Only XP / Hour", shortLabel = "QstXP/h", category = CAT, defaultTimeframe = "rolling15m", supportsCI = true,
     format = function(tf, showCI, ciLevel)
-        local rate, ci = ESFN.LevelingEconomyEngine:GetQuestXPRateAndCI(tf)
+        local rate, ci = ESFN.LevelingEconomyEngine:GetQuestXPRateAndCI(tf, ciLevel)
         return F.WithRateCI(rate, ci, showCI, "", 1), 1.0, 0.85, 0.35, rate
     end,
     sparkline = function()
@@ -101,8 +110,9 @@ M:Register({
     end,
     tooltip = function(tf, _, ciLevel)
         local le = ESFN.LevelingEconomyEngine
-        local r15, ci15 = le:GetQuestXPRateAndCI("rolling15m")
-        local rSess = le:GetQuestXPRateAndCI("session")
+        local r15, ci15 = le:GetQuestXPRateAndCI("rolling15m", ciLevel)
+        local rSess = le:GetQuestXPRateAndCI("session", ciLevel)
+        local _, activeCI = le:GetQuestXPRateAndCI(tf, ciLevel)
         local b = ESFN.DataStore:GetBucket(tf)
         local lines = {
             { "15m Rolling Quest XP/hr", F.ShortNumber(r15, 1) },
@@ -110,8 +120,10 @@ M:Register({
             { "Total Quest XP (" .. tf .. ")", F.ShortNumber(b.questXP or 0, 1) },
             { "Quests Completed", tostring(b.questsCompleted or 0) },
         }
-        if ci15.ready then
-            lines[#lines + 1] = { string.format("%d%% CI (n=%d)", ciLevel, ci15.n), string.format("[%s – %s]", F.ShortNumber(ci15.low, 1), F.ShortNumber(ci15.high, 1)) }
+        local dispCI = (tf == "alltime" or tf == "account") and ci15 or activeCI
+        local prefix = (tf == "alltime" or tf == "account") and "15m Rolling" or nil
+        if dispCI and dispCI.ready then
+            lines[#lines + 1] = { F.CIMethodLabel(dispCI, prefix), string.format("[%s – %s]", F.ShortNumber(dispCI.low, 1), F.ShortNumber(dispCI.high, 1)) }
         end
         return lines
     end,
@@ -119,24 +131,31 @@ M:Register({
 
 M:Register({
     id = "xp.eta", name = "Time to Level (ETA)", shortLabel = "ETA", category = CAT, defaultTimeframe = "rolling15m", supportsCI = true,
-    format = function(tf, showCI)
+    format = function(tf, showCI, ciLevel)
         local rem = ESFN.SafeNumber(UnitXPMax and UnitXPMax("player"), 0) - ESFN.SafeNumber(UnitXP and UnitXP("player"), 0)
         if rem <= 0 then return "Max", 0.65, 0.65, 0.65 end
-        local rate, ci = ESFN.LevelingEconomyEngine:GetXPRateAndCI(tf)
+        local rate, ci = ESFN.LevelingEconomyEngine:GetXPRateAndCI(tf, ciLevel)
         if rate <= 0 then return "N/A", 0.65, 0.65, 0.65 end
         local etaCI = ESFN.StatsMath.ETACI(rem, ci)
         return F.WithDurationCI((rem / rate) * 3600, etaCI, showCI), 0.72, 0.65, 1.0
     end,
     tooltip = function(tf, _, ciLevel)
         local rem = ESFN.SafeNumber(UnitXPMax and UnitXPMax("player"), 0) - ESFN.SafeNumber(UnitXP and UnitXP("player"), 0)
-        local rate, ci = ESFN.LevelingEconomyEngine:GetXPRateAndCI(tf)
-        local etaCI = ESFN.StatsMath.ETACI(rem, ci)
+        local le = ESFN.LevelingEconomyEngine
+        local rate, ci = le:GetXPRateAndCI(tf, ciLevel)
+        local dispCI = ci
+        local prefix = nil
+        if tf == "alltime" or tf == "account" then
+            _, dispCI = le:GetXPRateAndCI("rolling15m", ciLevel)
+            prefix = "15m Rolling ETA"
+        end
+        local etaCI = ESFN.StatsMath.ETACI(rem, dispCI)
         local lines = {
             { "Remaining XP", F.ShortNumber(rem, 1) },
             { "Point Estimate", rate > 0 and F.Duration((rem / rate) * 3600) or "N/A" },
         }
         if etaCI.ready then
-            lines[#lines + 1] = { string.format("%d%% ETA Range", ciLevel), string.format("[%s – %s]", F.Duration(etaCI.low), F.Duration(etaCI.high)) }
+            lines[#lines + 1] = { F.CIMethodLabel(etaCI, prefix), string.format("[%s – %s]", F.Duration(etaCI.low), F.Duration(etaCI.high)) }
         end
         return lines
     end,
@@ -159,11 +178,33 @@ M:Register({
         local le = ESFN.LevelingEconomyEngine
         local b = ESFN.DataStore:GetBucket(tf)
         local win = (tf == "rolling60m") and le.killsWin60m or le.killsWin15m
-        local rate = (tf == "rolling5m" or tf == "rolling15m" or tf == "rolling60m" or tf == "live")
-            and win:GetRate(3600)
-            or ((b.elapsed > 0) and (b.kills / b.elapsed * 3600) or 0)
-        local ci = ESFN.StatsMath.RateCI(win:GetBucketRates(3600), ciLevel, true)
+        local rate, ci
+        if tf == "rolling5m" or tf == "rolling15m" or tf == "rolling60m" or tf == "live" then
+            rate = win:GetRate(3600)
+            ci = ESFN.StatsMath.RateCI(win:GetBucketRates(3600), ciLevel, true)
+        elseif tf == "session" then
+            rate = (b.elapsed > 0) and (b.kills / b.elapsed * 3600) or 0
+            ci = le.killsWin15m:GetSessionRateCI(3600, ciLevel, true)
+        else
+            rate = (b.elapsed > 0) and (b.kills / b.elapsed * 3600) or 0
+            ci = nil
+        end
         return F.WithRateCI(rate, ci, showCI, "", 1), 1.0, 0.6, 0.45
+    end,
+    tooltip = function(tf, _, ciLevel)
+        local le = ESFN.LevelingEconomyEngine
+        local b = ESFN.DataStore:GetBucket(tf)
+        local win = (tf == "rolling60m") and le.killsWin60m or le.killsWin15m
+        local ci = (tf == "session") and le.killsWin15m:GetSessionRateCI(3600, ciLevel, true) or ESFN.StatsMath.RateCI(win:GetBucketRates(3600), ciLevel, true)
+        local prefix = (tf == "alltime" or tf == "account") and "15m Rolling" or nil
+        local lines = {
+            { "Total Kills (" .. tf .. ")", tostring(b.kills or 0) },
+            { "15m Rolling Kills/hr", F.ShortNumber(le.killsWin15m:GetRate(3600), 1) },
+        }
+        if ci and ci.ready then
+            lines[#lines + 1] = { F.CIMethodLabel(ci, prefix), string.format("[%s – %s]", F.ShortNumber(ci.low, 1), F.ShortNumber(ci.high, 1)) }
+        end
+        return lines
     end,
 })
 
@@ -233,9 +274,33 @@ M:Register({
     format = function(tf, showCI, ciLevel)
         local le = ESFN.LevelingEconomyEngine
         local b = ESFN.DataStore:GetBucket(tf)
-        local rate = (b.elapsed > 0) and (b.repGained / b.elapsed * 3600) or 0
-        local ci = ESFN.StatsMath.RateCI(le.repWin15m:GetBucketRates(3600), ciLevel, true)
+        local win = (tf == "rolling60m") and le.repWin60m or le.repWin15m
+        local rate, ci
+        if tf == "rolling5m" or tf == "rolling15m" or tf == "rolling60m" or tf == "live" then
+            rate = win:GetRate(3600)
+            ci = ESFN.StatsMath.RateCI(win:GetBucketRates(3600), ciLevel, true)
+        elseif tf == "session" then
+            rate = (b.elapsed > 0) and (b.repGained / b.elapsed * 3600) or 0
+            ci = le.repWin15m:GetSessionRateCI(3600, ciLevel, true)
+        else
+            rate = (b.elapsed > 0) and (b.repGained / b.elapsed * 3600) or 0
+            ci = nil
+        end
         return F.WithRateCI(rate, ci, showCI, "", 0), 0.35, 0.9, 0.75
+    end,
+    tooltip = function(tf, _, ciLevel)
+        local le = ESFN.LevelingEconomyEngine
+        local b = ESFN.DataStore:GetBucket(tf)
+        local ci = (tf == "session") and le.repWin15m:GetSessionRateCI(3600, ciLevel, true) or ESFN.StatsMath.RateCI(le.repWin15m:GetBucketRates(3600), ciLevel, true)
+        local prefix = (tf == "alltime" or tf == "account") and "15m Rolling" or nil
+        local lines = {
+            { "Total Reputation (" .. tf .. ")", F.ShortNumber(b.repGained or 0, 0) },
+            { "15m Rolling Rep/hr", F.ShortNumber(le.repWin15m:GetRate(3600), 0) },
+        }
+        if ci and ci.ready then
+            lines[#lines + 1] = { F.CIMethodLabel(ci, prefix), string.format("[%s – %s]", F.ShortNumber(ci.low, 0), F.ShortNumber(ci.high, 0)) }
+        end
+        return lines
     end,
 })
 
@@ -254,19 +319,24 @@ M:Register({
         local le = ESFN.LevelingEconomyEngine
         local b = ESFN.DataStore:GetBucket(tf)
         local win = (tf == "rolling60m") and le.goldWin60m or le.goldWin15m
-        local rate = (tf == "rolling5m" or tf == "rolling15m" or tf == "rolling60m" or tf == "live")
-            and win:GetRate(3600)
-            or ((b.elapsed > 0) and (b.goldNet / b.elapsed * 3600) or 0)
-        local ci = ESFN.StatsMath.RateCI(win:GetBucketRates(3600), ciLevel, false)
-        local base = F.Gold(rate, true)
-        if showCI and ci.ready and ci.margin > 0 then
-            base = base .. " ± " .. F.Gold(ci.margin, true)
+        local rate, ci
+        if tf == "rolling5m" or tf == "rolling15m" or tf == "rolling60m" or tf == "live" then
+            rate = win:GetRate(3600)
+            ci = ESFN.StatsMath.RateCI(win:GetBucketRates(3600), ciLevel, false)
+        elseif tf == "session" then
+            rate = (b.elapsed > 0) and (b.goldNet / b.elapsed * 3600) or 0
+            ci = le.goldWin15m:GetSessionRateCI(3600, ciLevel, false)
+        else
+            rate = (b.elapsed > 0) and (b.goldNet / b.elapsed * 3600) or 0
+            ci = nil
         end
-        return base, rate >= 0 and 1.0 or 1.0, rate >= 0 and 0.85 or 0.35, rate >= 0 and 0.2 or 0.35
+        return F.WithGoldCI(rate, ci, showCI), rate >= 0 and 1.0 or 1.0, rate >= 0 and 0.85 or 0.35, rate >= 0 and 0.2 or 0.35
     end,
     tooltip = function(tf, _, ciLevel)
+        local le = ESFN.LevelingEconomyEngine
         local b = ESFN.DataStore:GetBucket(tf)
-        local ci = ESFN.StatsMath.RateCI(ESFN.LevelingEconomyEngine.goldWin15m:GetBucketRates(3600), ciLevel, false)
+        local ci = (tf == "session") and le.goldWin15m:GetSessionRateCI(3600, ciLevel, false) or ESFN.StatsMath.RateCI(le.goldWin15m:GetBucketRates(3600), ciLevel, false)
+        local prefix = (tf == "alltime" or tf == "account") and "15m Rolling" or nil
         local lines = {
             { "Net Gold (" .. tf .. ")", F.Gold(b.goldNet or 0, false) },
             { "Looted", F.Gold(b.goldLooted or 0, false) },
@@ -274,8 +344,8 @@ M:Register({
             { "Vendor Sales", F.Gold(b.goldVendor or 0, false) },
             { "Repairs / Spent", F.Gold(-(b.goldSpent or 0), false) },
         }
-        if ci.ready then
-            lines[#lines + 1] = { string.format("%d%% CI (n=%d)", ciLevel, ci.n), string.format("[%s – %s]/h", F.Gold(ci.low, true), F.Gold(ci.high, true)) }
+        if ci and ci.ready then
+            lines[#lines + 1] = { F.CIMethodLabel(ci, prefix), string.format("[%s – %s]/h", F.Gold(ci.low, true), F.Gold(ci.high, true)) }
         end
         return lines
     end,
@@ -286,13 +356,33 @@ M:Register({
     format = function(tf, showCI, ciLevel)
         local le = ESFN.LevelingEconomyEngine
         local b = ESFN.DataStore:GetBucket(tf)
-        local rate = (b.elapsed > 0) and (b.lootVendorValue / b.elapsed * 3600) or 0
-        local ci = ESFN.StatsMath.RateCI(le.lootValWin15m:GetBucketRates(3600), ciLevel, true)
-        local base = F.Gold(rate, true)
-        if showCI and ci.ready and ci.margin > 0 then
-            base = base .. " ± " .. F.Gold(ci.margin, true)
+        local win = (tf == "rolling60m") and le.lootValWin60m or le.lootValWin15m
+        local rate, ci
+        if tf == "rolling5m" or tf == "rolling15m" or tf == "rolling60m" or tf == "live" then
+            rate = win:GetRate(3600)
+            ci = ESFN.StatsMath.RateCI(win:GetBucketRates(3600), ciLevel, true)
+        elseif tf == "session" then
+            rate = (b.elapsed > 0) and (b.lootVendorValue / b.elapsed * 3600) or 0
+            ci = le.lootValWin15m:GetSessionRateCI(3600, ciLevel, true)
+        else
+            rate = (b.elapsed > 0) and (b.lootVendorValue / b.elapsed * 3600) or 0
+            ci = nil
         end
-        return base, 0.95, 0.82, 0.35
+        return F.WithGoldCI(rate, ci, showCI), 0.95, 0.82, 0.35
+    end,
+    tooltip = function(tf, _, ciLevel)
+        local le = ESFN.LevelingEconomyEngine
+        local b = ESFN.DataStore:GetBucket(tf)
+        local ci = (tf == "session") and le.lootValWin15m:GetSessionRateCI(3600, ciLevel, true) or ESFN.StatsMath.RateCI(le.lootValWin15m:GetBucketRates(3600), ciLevel, true)
+        local prefix = (tf == "alltime" or tf == "account") and "15m Rolling" or nil
+        local lines = {
+            { "Total Loot Vendor Value (" .. tf .. ")", F.Gold(b.lootVendorValue or 0, false) },
+            { "15m Rolling Loot/hr", F.Gold(le.lootValWin15m:GetRate(3600), true) },
+        }
+        if ci and ci.ready then
+            lines[#lines + 1] = { F.CIMethodLabel(ci, prefix), string.format("[%s – %s]/h", F.Gold(ci.low, true), F.Gold(ci.high, true)) }
+        end
+        return lines
     end,
 })
 

@@ -381,28 +381,34 @@ function LevelingEconomyEngine:TickDowntimeAndDurability(dt)
 
     if UnitIsGhost and ESFN.SafeBool(UnitIsGhost("player"), false) then
         ds:AddScalar("timeGhost", dt)
-    else
-        -- Check Drinking / Eating / First Aid buffs (C_UnitAuras for 11.0+/12.0+, UnitBuff fallback)
+    elseif not (C_Secrets and C_Secrets.ShouldAurasBeSecret and C_Secrets.ShouldAurasBeSecret()) then
+        -- Check Drinking / Eating / First Aid buffs (C_UnitAuras for 11.0+/12.0+/Forever, UnitBuff fallback)
+        local shouldSkipIndex = C_Secrets and C_Secrets.ShouldUnitAuraIndexBeSecret
         for i = 1, 40 do
-            local name
-            if C_UnitAuras and C_UnitAuras.GetBuffDataByIndex then
-                local aura = C_UnitAuras.GetBuffDataByIndex("player", i)
-                if not aura then break end
-                name = ESFN.SafeString(aura.name, nil)
-            elseif UnitBuff then
-                name = ESFN.SafeString(UnitBuff("player", i), nil)
-                if not name then break end
-            else
-                break
-            end
-            if name then
-                local l = name:lower()
-                if l:find("drink") or l:find("food") or l:find("refreshment") or l:find("eating") then
-                    ds:AddScalar("timeDrinking", dt)
+            if not (shouldSkipIndex and shouldSkipIndex("player", i, "HELPFUL")) then
+                local name
+                if C_UnitAuras and C_UnitAuras.GetBuffDataByIndex then
+                    local aura = C_UnitAuras.GetBuffDataByIndex("player", i)
+                    if not aura then break end
+                    if (not _G.canaccesstable or _G.canaccesstable(aura)) and not ESFN.IsSecret(aura) then
+                        name = ESFN.SafeString(aura.name, nil)
+                    end
+                elseif UnitBuff then
+                    local rawName = UnitBuff("player", i)
+                    if not rawName then break end
+                    name = ESFN.SafeString(rawName, nil)
+                else
                     break
-                elseif l:find("first aid") or l:find("bandage") then
-                    ds:AddScalar("timeBandaging", dt)
-                    break
+                end
+                if name and name ~= "" then
+                    local l = name:lower()
+                    if l:find("drink") or l:find("food") or l:find("refreshment") or l:find("eating") then
+                        ds:AddScalar("timeDrinking", dt)
+                        break
+                    elseif l:find("first aid") or l:find("bandage") then
+                        ds:AddScalar("timeBandaging", dt)
+                        break
+                    end
                 end
             end
         end
@@ -419,60 +425,79 @@ function LevelingEconomyEngine:TickDowntimeAndDurability(dt)
     self.lastDurabilityRatio = curRatio
 end
 
-function LevelingEconomyEngine:GetXPRateAndCI(timeframe)
-    local level = ESFN.ProfileManager:GetCILevel()
+function LevelingEconomyEngine:GetXPRateAndCI(timeframe, ciLevel)
+    local level = ciLevel or (ESFN.ProfileManager and ESFN.ProfileManager:GetCILevel()) or 95
     if timeframe == "rolling5m" or timeframe == "live" then
         local rate = self.xpWin5m:GetRate(3600)
         local ci = ESFN.StatsMath.RateCI(self.xpWin5m:GetBucketRates(3600), level, true)
+        ci.bucketSeconds = self.xpWin5m:GetBucketSeconds()
         return rate, ci
     elseif timeframe == "rolling15m" then
         local rate = self.xpWin15m:GetRate(3600)
         local ci = ESFN.StatsMath.RateCI(self.xpWin15m:GetBucketRates(3600), level, true)
+        ci.bucketSeconds = self.xpWin15m:GetBucketSeconds()
         return rate, ci
     elseif timeframe == "rolling60m" then
         local rate = self.xpWin60m:GetRate(3600)
         local ci = ESFN.StatsMath.RateCI(self.xpWin60m:GetBucketRates(3600), level, true)
+        ci.bucketSeconds = self.xpWin60m:GetBucketSeconds()
+        return rate, ci
+    elseif timeframe == "session" then
+        local b = ESFN.DataStore:GetBucket("session")
+        local rate = (b.elapsed > 0) and ((b.xpGained / b.elapsed) * 3600) or 0
+        local ci = self.xpWin15m:GetSessionRateCI(3600, level, true)
         return rate, ci
     else
         local b = ESFN.DataStore:GetBucket(timeframe)
         local rate = (b.elapsed > 0) and ((b.xpGained / b.elapsed) * 3600) or 0
-        local ci = ESFN.StatsMath.RateCI(self.xpWin15m:GetBucketRates(3600), level, true)
-        return rate, ci
+        return rate, { value = rate, low = rate, high = rate, margin = 0, std = 0, n = 0, level = level, ready = false, method = "unavailable" }
     end
 end
 
-function LevelingEconomyEngine:GetMobXPRateAndCI(timeframe)
-    local level = ESFN.ProfileManager:GetCILevel()
+function LevelingEconomyEngine:GetMobXPRateAndCI(timeframe, ciLevel)
+    local level = ciLevel or (ESFN.ProfileManager and ESFN.ProfileManager:GetCILevel()) or 95
     if timeframe == "rolling60m" then
         local rate = self.mobXpWin60m:GetRate(3600)
         local ci = ESFN.StatsMath.RateCI(self.mobXpWin60m:GetBucketRates(3600), level, true)
+        ci.bucketSeconds = self.mobXpWin60m:GetBucketSeconds()
         return rate, ci
     elseif timeframe == "rolling5m" or timeframe == "rolling15m" or timeframe == "live" then
         local rate = self.mobXpWin15m:GetRate(3600)
         local ci = ESFN.StatsMath.RateCI(self.mobXpWin15m:GetBucketRates(3600), level, true)
+        ci.bucketSeconds = self.mobXpWin15m:GetBucketSeconds()
+        return rate, ci
+    elseif timeframe == "session" then
+        local b = ESFN.DataStore:GetBucket("session")
+        local rate = (b.elapsed > 0) and (((b.killXP or 0) / b.elapsed) * 3600) or 0
+        local ci = self.mobXpWin15m:GetSessionRateCI(3600, level, true)
         return rate, ci
     else
         local b = ESFN.DataStore:GetBucket(timeframe)
         local rate = (b.elapsed > 0) and (((b.killXP or 0) / b.elapsed) * 3600) or 0
-        local ci = ESFN.StatsMath.RateCI(self.mobXpWin15m:GetBucketRates(3600), level, true)
-        return rate, ci
+        return rate, { value = rate, low = rate, high = rate, margin = 0, std = 0, n = 0, level = level, ready = false, method = "unavailable" }
     end
 end
 
-function LevelingEconomyEngine:GetQuestXPRateAndCI(timeframe)
-    local level = ESFN.ProfileManager:GetCILevel()
+function LevelingEconomyEngine:GetQuestXPRateAndCI(timeframe, ciLevel)
+    local level = ciLevel or (ESFN.ProfileManager and ESFN.ProfileManager:GetCILevel()) or 95
     if timeframe == "rolling60m" then
         local rate = self.questXpWin60m:GetRate(3600)
         local ci = ESFN.StatsMath.RateCI(self.questXpWin60m:GetBucketRates(3600), level, true)
+        ci.bucketSeconds = self.questXpWin60m:GetBucketSeconds()
         return rate, ci
     elseif timeframe == "rolling5m" or timeframe == "rolling15m" or timeframe == "live" then
         local rate = self.questXpWin15m:GetRate(3600)
         local ci = ESFN.StatsMath.RateCI(self.questXpWin15m:GetBucketRates(3600), level, true)
+        ci.bucketSeconds = self.questXpWin15m:GetBucketSeconds()
+        return rate, ci
+    elseif timeframe == "session" then
+        local b = ESFN.DataStore:GetBucket("session")
+        local rate = (b.elapsed > 0) and (((b.questXP or 0) / b.elapsed) * 3600) or 0
+        local ci = self.questXpWin15m:GetSessionRateCI(3600, level, true)
         return rate, ci
     else
         local b = ESFN.DataStore:GetBucket(timeframe)
         local rate = (b.elapsed > 0) and (((b.questXP or 0) / b.elapsed) * 3600) or 0
-        local ci = ESFN.StatsMath.RateCI(self.questXpWin15m:GetBucketRates(3600), level, true)
-        return rate, ci
+        return rate, { value = rate, low = rate, high = rate, margin = 0, std = 0, n = 0, level = level, ready = false, method = "unavailable" }
     end
 end

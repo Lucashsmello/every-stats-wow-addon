@@ -12,14 +12,36 @@ M:Register({
         local pe = ESFN.PvPEngine
         local b = ESFN.DataStore:GetBucket(tf)
         local win = (tf == "rolling60m") and pe.honorWin60m or pe.honorWin15m
-        local rate = (tf == "rolling5m" or tf == "rolling15m" or tf == "rolling60m" or tf == "live")
-            and win:GetRate(3600)
-            or ((b.elapsed > 0) and ((b.honorGained or 0) / b.elapsed * 3600) or 0)
-        local ci = ESFN.StatsMath.RateCI(win:GetBucketRates(3600), ciLevel, true)
+        local rate, ci
+        if tf == "rolling5m" or tf == "rolling15m" or tf == "rolling60m" or tf == "live" then
+            rate = win:GetRate(3600)
+            ci = ESFN.StatsMath.RateCI(win:GetBucketRates(3600), ciLevel, true)
+        elseif tf == "session" then
+            rate = (b.elapsed > 0) and ((b.honorGained or 0) / b.elapsed * 3600) or 0
+            ci = pe.honorWin15m:GetSessionRateCI(3600, ciLevel, true)
+        else
+            rate = (b.elapsed > 0) and ((b.honorGained or 0) / b.elapsed * 3600) or 0
+            ci = nil
+        end
         return F.WithRateCI(rate, ci, showCI, "", 0), 1.0, 0.78, 0.25, rate
     end,
     sparkline = function()
         return ESFN.PvPEngine.honorWin15m:GetBucketRates(3600)
+    end,
+    tooltip = function(tf, _, ciLevel)
+        local pe = ESFN.PvPEngine
+        local b = ESFN.DataStore:GetBucket(tf)
+        local win = (tf == "rolling60m") and pe.honorWin60m or pe.honorWin15m
+        local ci = (tf == "session") and pe.honorWin15m:GetSessionRateCI(3600, ciLevel, true) or ESFN.StatsMath.RateCI(win:GetBucketRates(3600), ciLevel, true)
+        local prefix = (tf == "alltime" or tf == "account") and "15m Rolling" or nil
+        local lines = {
+            { "Total Honor (" .. tf .. ")", F.ShortNumber(b.honorGained or 0, 0) },
+            { "15m Rolling Honor/hr", F.ShortNumber(pe.honorWin15m:GetRate(3600), 0) },
+        }
+        if ci and ci.ready then
+            lines[#lines + 1] = { F.CIMethodLabel(ci, prefix), string.format("[%s – %s]", F.ShortNumber(ci.low, 0), F.ShortNumber(ci.high, 0)) }
+        end
+        return lines
     end,
 })
 
@@ -78,19 +100,33 @@ M:Register({
         local pe = ESFN.ProfessionsEngine
         local b = ESFN.DataStore:GetBucket(tf)
         local win = (tf == "rolling60m") and pe.nodesWin60m or pe.nodesWin15m
-        local rate = (tf == "rolling5m" or tf == "rolling15m" or tf == "rolling60m" or tf == "live")
-            and win:GetRate(3600)
-            or ((b.elapsed > 0) and ((b.nodesGatheredTotal or 0) / b.elapsed * 3600) or 0)
-        local ci = ESFN.StatsMath.RateCI(win:GetBucketRates(3600), ciLevel, true)
+        local rate, ci
+        if tf == "rolling5m" or tf == "rolling15m" or tf == "rolling60m" or tf == "live" then
+            rate = win:GetRate(3600)
+            ci = ESFN.StatsMath.RateCI(win:GetBucketRates(3600), ciLevel, true)
+        elseif tf == "session" then
+            rate = (b.elapsed > 0) and ((b.nodesGatheredTotal or 0) / b.elapsed * 3600) or 0
+            ci = pe.nodesWin15m:GetSessionRateCI(3600, ciLevel, true)
+        else
+            rate = (b.elapsed > 0) and ((b.nodesGatheredTotal or 0) / b.elapsed * 3600) or 0
+            ci = nil
+        end
         return F.WithRateCI(rate, ci, showCI, "", 1), 0.35, 1.0, 0.55, rate
     end,
     sparkline = function()
         return ESFN.ProfessionsEngine.nodesWin15m:GetBucketRates(3600)
     end,
-    tooltip = function(tf)
+    tooltip = function(tf, _, ciLevel)
+        local pe = ESFN.ProfessionsEngine
         local b = ESFN.DataStore:GetBucket(tf)
+        local win = (tf == "rolling60m") and pe.nodesWin60m or pe.nodesWin15m
+        local ci = (tf == "session") and pe.nodesWin15m:GetSessionRateCI(3600, ciLevel, true) or ESFN.StatsMath.RateCI(win:GetBucketRates(3600), ciLevel, true)
+        local prefix = (tf == "alltime" or tf == "account") and "15m Rolling" or nil
         local top = ESFN.DataStore.GetTopN(b.nodesGathered, 10)
         local lines = { { "Total Nodes (" .. tf .. ")", tostring(b.nodesGatheredTotal or 0) } }
+        if ci and ci.ready then
+            lines[#lines + 1] = { F.CIMethodLabel(ci, prefix), string.format("[%s – %s]", F.ShortNumber(ci.low, 1), F.ShortNumber(ci.high, 1)) }
+        end
         for i = 1, #top do
             lines[#lines + 1] = { top[i].key, tostring(top[i].value) }
         end
@@ -107,6 +143,19 @@ M:Register({
         local pct = ((b.skillUps or 0) / att) * 100
         local ci = ESFN.StatsMath.WilsonCI(b.skillUps or 0, att, ciLevel)
         return F.WithPercentCI(pct, ci, showCI, 1), 0.45, 0.9, 1.0, pct
+    end,
+    tooltip = function(tf, _, ciLevel)
+        local b = ESFN.DataStore:GetBucket(tf)
+        local att = b.skillAttempts or 0
+        local ups = b.skillUps or 0
+        local ci = ESFN.StatsMath.WilsonCI(ups, att, ciLevel)
+        local lines = {
+            { "Skill-Ups / Attempts", string.format("%d / %d", ups, att) },
+        }
+        if ci.ready then
+            lines[#lines + 1] = { F.CIMethodLabel(ci), string.format("[%.1f%% – %.1f%%]", ci.low * 100, ci.high * 100) }
+        end
+        return lines
     end,
 })
 
