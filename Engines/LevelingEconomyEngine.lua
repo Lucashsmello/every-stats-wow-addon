@@ -192,16 +192,26 @@ function LevelingEconomyEngine:Init()
 
         local q = quality or 1
         if q >= 0 and q <= 5 then
-            ESFN.DataStore.session.lootByQuality[q] = (ESFN.DataStore.session.lootByQuality[q] or 0) + qty
-            ESFN.DataStore.lifetime.lootByQuality[q] = (ESFN.DataStore.lifetime.lootByQuality[q] or 0) + qty
-            ESFN.DataStore.account.lootByQuality[q] = (ESFN.DataStore.account.lootByQuality[q] or 0) + qty
+            for _, b in ipairs(ESFN.DataStore:GetActiveWriteBuckets()) do
+                b.lootByQuality[q] = (b.lootByQuality[q] or 0) + qty
+            end
         end
         if q == 3 then
             ESFN.DataStore.session.killsSinceBlue = 0
             ESFN.DataStore.session.timeSinceBlue = 0
+            if ESFN.DataStore:IsCustomWindowActive() then
+                local cb = ESFN.DataStore:GetCustomBucket()
+                cb.killsSinceBlue = 0
+                cb.timeSinceBlue = 0
+            end
         elseif q >= 4 then
             ESFN.DataStore.session.killsSinceEpic = 0
             ESFN.DataStore.session.timeSinceEpic = 0
+            if ESFN.DataStore:IsCustomWindowActive() then
+                local cb = ESFN.DataStore:GetCustomBucket()
+                cb.killsSinceEpic = 0
+                cb.timeSinceEpic = 0
+            end
         end
 
         if sellPrice and sellPrice > 0 then

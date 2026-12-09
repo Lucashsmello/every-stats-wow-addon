@@ -305,7 +305,7 @@ end
 
 function CombatEngine:UpdateRecord(recKey, amount, spell, unitName)
     if not amount or amount <= 0 then return end
-    for _, b in ipairs({ ESFN.DataStore.session, ESFN.DataStore.lifetime, ESFN.DataStore.account }) do
+    for _, b in ipairs(ESFN.DataStore:GetActiveWriteBuckets()) do
         local rec = b.records and b.records[recKey]
         if rec and amount > (rec.amount or 0) then
             rec.amount = amount

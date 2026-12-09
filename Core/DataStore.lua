@@ -187,6 +187,20 @@ function DataStore:Init()
     self.account = self.globalDB.accountTotals
     self.history = self.charDB.sessionHistory
     self.heatmap = self.charDB.heatmap
+
+    if not self.charDB.customWindow then
+        self.charDB.customWindow = {
+            active = false,
+            startedAt = 0,
+            stoppedAt = nil,
+            bucket = newStatBucket(),
+        }
+    else
+        self.charDB.customWindow.bucket = self.charDB.customWindow.bucket or newStatBucket()
+        ensureFields(self.charDB.customWindow.bucket, newStatBucket())
+    end
+    self.customWindow = self.charDB.customWindow
+    self.custom = self.customWindow.bucket
 end
 
 function DataStore:OnEnteringWorld(isInitialLogin, isReloadingUi)
@@ -306,12 +320,108 @@ function DataStore:ResetSession()
     if ESFN.SocialQuirkyEngine and ESFN.SocialQuirkyEngine.ResetRolling then ESFN.SocialQuirkyEngine:ResetRolling() end
 end
 
--- Increment a numeric scalar field across session, lifetime, and account totals
+-- Custom Time Window lifecycle (stopwatch-style, persisted in charDB across /reload)
+function DataStore:IsCustomWindowActive()
+    return self.customWindow ~= nil and self.customWindow.active == true
+end
+
+function DataStore:GetCustomWindowState()
+    local cw = self.customWindow
+    if not cw then
+        return { active = false, startedAt = 0, stoppedAt = nil, elapsed = 0 }
+    end
+    local b = cw.bucket
+    return {
+        active = cw.active == true,
+        startedAt = cw.startedAt or 0,
+        stoppedAt = cw.stoppedAt,
+        elapsed = (b and b.elapsed) or 0,
+    }
+end
+
+function DataStore:GetCustomBucket()
+    if self.customWindow and self.customWindow.bucket then
+        return self.customWindow.bucket
+    end
+    if not self._emptyCustomBucket then
+        self._emptyCustomBucket = newStatBucket()
+        self._emptyCustomBucket.startedAt = 0
+    end
+    return self._emptyCustomBucket
+end
+
+function DataStore:NotifyCustomWindowChanged()
+    if self.customWindowListeners then
+        for _, fn in ipairs(self.customWindowListeners) do
+            pcall(fn, self:GetCustomWindowState())
+        end
+    end
+end
+
+function DataStore:OnCustomWindowChanged(fn)
+    if type(fn) ~= "function" then return end
+    self.customWindowListeners = self.customWindowListeners or {}
+    table.insert(self.customWindowListeners, fn)
+end
+
+function DataStore:StartCustomWindow()
+    if not self.charDB then self:Init() end
+    local cw = self.customWindow
+    cw.bucket = newStatBucket()
+    cw.active = true
+    cw.startedAt = time and time() or 0
+    cw.stoppedAt = nil
+    self.custom = cw.bucket
+    self:NotifyCustomWindowChanged()
+end
+
+function DataStore:StopCustomWindow()
+    if not self.customWindow then return end
+    self.customWindow.active = false
+    self.customWindow.stoppedAt = time and time() or 0
+    self:NotifyCustomWindowChanged()
+end
+
+function DataStore:ToggleCustomWindow()
+    if self:IsCustomWindowActive() then
+        self:StopCustomWindow()
+        return false
+    else
+        self:StartCustomWindow()
+        return true
+    end
+end
+
+function DataStore:ResetCustomWindow()
+    if not self.charDB then self:Init() end
+    local cw = self.customWindow
+    cw.active = false
+    cw.startedAt = 0
+    cw.stoppedAt = nil
+    cw.bucket = newStatBucket()
+    cw.bucket.startedAt = 0
+    self.custom = cw.bucket
+    self:NotifyCustomWindowChanged()
+end
+
+function DataStore:GetActiveWriteBuckets()
+    local list = { self.session, self.lifetime, self.account }
+    if self:IsCustomWindowActive() and self.customWindow and self.customWindow.bucket then
+        list[#list + 1] = self.customWindow.bucket
+    end
+    return list
+end
+
+-- Increment a numeric scalar field across session, lifetime, account, and active custom window
 function DataStore:AddScalar(field, amount)
     if not amount or amount == 0 then return end
     self.session[field] = (self.session[field] or 0) + amount
     self.lifetime[field] = (self.lifetime[field] or 0) + amount
     self.account[field] = (self.account[field] or 0) + amount
+    if self:IsCustomWindowActive() and self.customWindow and self.customWindow.bucket then
+        local cb = self.customWindow.bucket
+        cb[field] = (cb[field] or 0) + amount
+    end
 end
 
 -- Increment a keyed table counter (e.g. spellsUsed["Frostbolt"], mobsKilled["Kobold"])
@@ -319,7 +429,7 @@ function DataStore:AddMapCount(mapField, key, amount)
     if not key or key == "" then return end
     amount = amount or 1
     if amount == 0 then return end
-    for _, b in ipairs({ self.session, self.lifetime, self.account }) do
+    for _, b in ipairs(self:GetActiveWriteBuckets()) do
         if b then
             b[mapField] = b[mapField] or {}
             b[mapField][key] = (b[mapField][key] or 0) + amount
@@ -339,7 +449,7 @@ end
 
 function DataStore:UpdatePeakRate(peakTableKey, metricKey, value)
     if not value or value <= 0 then return end
-    for _, b in ipairs({ self.session, self.lifetime, self.account }) do
+    for _, b in ipairs(self:GetActiveWriteBuckets()) do
         if b and b[peakTableKey] and value > (b[peakTableKey][metricKey] or 0) then
             b[peakTableKey][metricKey] = value
         end
@@ -347,19 +457,21 @@ function DataStore:UpdatePeakRate(peakTableKey, metricKey, value)
 end
 
 function DataStore:RecordRogueKill()
-    for _, b in ipairs({ self.session, self.lifetime, self.account }) do
+    for _, b in ipairs(self:GetActiveWriteBuckets()) do
         self:EnsureToday(b)
         b.roguesKilled = (b.roguesKilled or 0) + 1
         b.roguesKilledToday = (b.roguesKilledToday or 0) + 1
     end
 end
 
--- Helper to fetch the right bucket for a timeframe ("session" | "alltime" | "account")
+-- Helper to fetch the right bucket for a timeframe ("session" | "custom" | "alltime" | "account")
 function DataStore:GetBucket(timeframe)
     if timeframe == "alltime" then
         return self.lifetime
     elseif timeframe == "account" then
         return self.account
+    elseif timeframe == "custom" then
+        return self:GetCustomBucket()
     end
     return self.session
 end

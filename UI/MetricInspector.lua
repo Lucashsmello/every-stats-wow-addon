@@ -9,6 +9,7 @@ local TIMEFRAMES = {
     { id = "rolling15m", label = "15m" },
     { id = "rolling60m", label = "60m" },
     { id = "session",    label = "Session" },
+    { id = "custom",     label = "Custom" },
     { id = "alltime",    label = "All-Time" },
     { id = "account",    label = "Account" },
 }

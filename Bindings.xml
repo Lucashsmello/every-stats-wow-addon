@@ -1,0 +1,13 @@
+<Bindings>
+    <Binding name="ESFN_TOGGLE_CUSTOM_WINDOW" header="ESFN">
+        if ESFN and ESFN.DataStore then
+            local active = ESFN.DataStore:ToggleCustomWindow()
+            if active then
+                ESFN:Print(ESFN.L["WINDOW_STARTED_MSG"])
+            else
+                local st = ESFN.DataStore:GetCustomWindowState()
+                ESFN:Print(string.format(ESFN.L["WINDOW_STOPPED_MSG"], ESFN.Formatter and ESFN.Formatter.Duration(st.elapsed) or tostring(math.floor(st.elapsed or 0)) .. "s"))
+            end
+        end
+    </Binding>
+</Bindings>

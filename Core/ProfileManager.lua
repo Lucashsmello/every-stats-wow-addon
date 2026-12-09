@@ -21,6 +21,8 @@ function ProfileManager.CreateDefaultProfile()
         gridSize = 8,
         showCI = true,
         ciLevel = 95, -- 90 | 95 | 99
+        showCustomWindowBar = true,
+        customWindowBarAnchor = nil,
         bootstrap = {
             enabled = false,
             preset = "MEDIUM", -- LOW | MEDIUM | HIGH | CUSTOM
@@ -561,6 +563,15 @@ function ProfileManager:GetShowCI()
     return self.profile.showCI ~= false
 end
 
+function ProfileManager:SetShowCustomWindowBar(enabled)
+    self.profile.showCustomWindowBar = enabled and true or false
+    self:NotifyChange()
+end
+
+function ProfileManager:GetShowCustomWindowBar()
+    return self.profile.showCustomWindowBar ~= false
+end
+
 function ProfileManager:SetCILevel(level)
     if level == 90 or level == 95 or level == 99 then
         self.profile.ciLevel = level
@@ -718,6 +729,7 @@ local function sanitizeProfile(tbl)
     if tbl.snapToGrid == nil then tbl.snapToGrid = true end
     tbl.gridSize = tbl.gridSize or 8
     if tbl.showCI == nil then tbl.showCI = true end
+    if tbl.showCustomWindowBar == nil then tbl.showCustomWindowBar = true end
     tbl.ciLevel = (tbl.ciLevel == 90 or tbl.ciLevel == 95 or tbl.ciLevel == 99) and tbl.ciLevel or 95
     if type(tbl.bootstrap) ~= "table" then
         tbl.bootstrap = { enabled = false, preset = "MEDIUM", resamples = 400, cacheTTL = 1.5 }

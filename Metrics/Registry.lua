@@ -53,12 +53,12 @@ local function parseThresholdNumber(text)
 end
 
 -- Evaluates a metric slot and returns: displayText, r, g, b, sparkValues, barRatio
-function Registry:Evaluate(slot)
+function Registry:Evaluate(slot, overrideTf)
     local def = self.byId[slot.id]
     if not def then
         return "?", 1, 0.3, 0.3, nil, nil
     end
-    local tf = slot.timeframe or def.defaultTimeframe or "session"
+    local tf = overrideTf or slot.timeframe or def.defaultTimeframe or "session"
     local showCI = ESFN.ProfileManager and ESFN.ProfileManager:ResolveMetricShowCI(slot) or false
     local ciLevel = ESFN.ProfileManager and ESFN.ProfileManager:GetCILevel() or 95
 

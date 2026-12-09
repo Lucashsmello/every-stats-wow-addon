@@ -28,7 +28,7 @@ function PvPEngine:Init()
             local classFile = ce and ce.enemyClassByGUID and ce.enemyClassByGUID[targetGUID]
             if classFile then
                 local ds = ESFN.DataStore
-                for _, b in ipairs({ ds.session, ds.lifetime, ds.account }) do
+                for _, b in ipairs(ds:GetActiveWriteBuckets()) do
                     b.pvpCurrentStreak = (b.pvpCurrentStreak or 0) + 1
                     if b.pvpCurrentStreak > (b.pvpBestStreak or 0) then
                         b.pvpBestStreak = b.pvpCurrentStreak
@@ -41,9 +41,9 @@ function PvPEngine:Init()
     ESFN.EventBus:RegisterEvent("PLAYER_DEAD", function()
         local ds = ESFN.DataStore
         local ce = ESFN.CombatEngine
-        ds.session.pvpCurrentStreak = 0
-        ds.lifetime.pvpCurrentStreak = 0
-        ds.account.pvpCurrentStreak = 0
+        for _, b in ipairs(ds:GetActiveWriteBuckets()) do
+            b.pvpCurrentStreak = 0
+        end
         if ce and ce._lastAttackerIsPlayer and ce.lastAttacker and ce.lastAttacker ~= "" then
             ds:AddScalar("pvpDeaths", 1)
             ds:AddMapCount("pvpKilledBy", ce.lastAttacker, 1)

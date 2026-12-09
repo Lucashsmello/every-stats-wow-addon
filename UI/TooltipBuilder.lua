@@ -81,7 +81,8 @@ function TooltipBuilder:ShowForSlot(ownerFrame, slot, panelName)
     GameTooltip:SetOwner(ownerFrame, "ANCHOR_CURSOR")
     GameTooltip:ClearLines()
 
-    local tf = slot.timeframe or def.defaultTimeframe or "session"
+    local overrideTf = ESFN.PanelManager and ESFN.PanelManager.GetTempOverride and ESFN.PanelManager:GetTempOverride() or nil
+    local tf = overrideTf or slot.timeframe or def.defaultTimeframe or "session"
     local showCI = ESFN.ProfileManager:ResolveMetricShowCI(slot)
     local ciLevel = ESFN.ProfileManager:GetCILevel()
 
@@ -96,9 +97,13 @@ function TooltipBuilder:ShowForSlot(ownerFrame, slot, panelName)
         "|cffaaaaaa" .. (def.category or "") .. "|r"
     )
 
+    local tfLabel = "|cffffd100" .. tf .. "|r"
+    if overrideTf then
+        tfLabel = tfLabel .. " |cff00ff88[Temp Override]|r"
+    end
     GameTooltip:AddDoubleLine(
         "Timeframe:",
-        "|cffffd100" .. tf .. "|r",
+        tfLabel,
         0.7, 0.7, 0.7, 1, 1, 1
     )
     if def.supportsCI then

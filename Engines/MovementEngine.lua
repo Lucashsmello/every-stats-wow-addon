@@ -140,9 +140,9 @@ function MovementEngine:Tick(dt)
         self.currentSpeedPct = (speed / BASE_RUN_SPEED) * 100
         self.speedSecret = false
 
-        if speed > (ds.session.peakSpeed or 0) then ds.session.peakSpeed = speed end
-        if speed > (ds.lifetime.peakSpeed or 0) then ds.lifetime.peakSpeed = speed end
-        if speed > (ds.account.peakSpeed or 0) then ds.account.peakSpeed = speed end
+        for _, b in ipairs(ds:GetActiveWriteBuckets()) do
+            if speed > (b.peakSpeed or 0) then b.peakSpeed = speed end
+        end
 
         -- Distance integration (works inside instances too!)
         if speed > 0.05 then

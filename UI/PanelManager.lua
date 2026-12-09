@@ -4,17 +4,102 @@ local PanelManager = {}
 ESFN.PanelManager = PanelManager
 
 PanelManager.frames = {} -- [panelId] = Frame
+PanelManager.hoveredTokens = {}
+PanelManager.buttonOverrideTf = nil
+PanelManager.tempOverrideTf = nil
+
+local function formatMMSS(sec)
+    sec = math.max(0, math.floor(sec or 0))
+    local m = math.floor(sec / 60)
+    local s = sec % 60
+    if m >= 60 then
+        local h = math.floor(m / 60)
+        m = m % 60
+        return string.format("%d:%02d:%02d", h, m, s)
+    end
+    return string.format("%02d:%02d", m, s)
+end
+
+function PanelManager:ComputeTempOverride()
+    if self.buttonOverrideTf then
+        return self.buttonOverrideTf
+    end
+    if next(self.hoveredTokens) ~= nil then
+        if IsShiftKeyDown and IsShiftKeyDown() then
+            return "session"
+        elseif IsAltKeyDown and IsAltKeyDown() then
+            return "custom"
+        end
+    end
+    return nil
+end
+
+function PanelManager:UpdateTempOverride()
+    local nextTf = self:ComputeTempOverride()
+    if nextTf ~= self.tempOverrideTf then
+        self.tempOverrideTf = nextTf
+        for _, f in pairs(self.frames) do
+            if f.cfg and f.cfg.enabled then
+                self:ApplyPanelChrome(f)
+            end
+        end
+        self:RefreshAll()
+    end
+    self:UpdateWindowBar()
+end
+
+function PanelManager:SetHovered(token, isHovered)
+    if not token then return end
+    if isHovered then
+        self.hoveredTokens[token] = true
+    else
+        self.hoveredTokens[token] = nil
+    end
+    self:UpdateTempOverride()
+end
+
+function PanelManager:CycleButtonOverride()
+    if self.buttonOverrideTf == nil then
+        self.buttonOverrideTf = "session"
+    elseif self.buttonOverrideTf == "session" then
+        self.buttonOverrideTf = "custom"
+    else
+        self.buttonOverrideTf = nil
+    end
+    self:UpdateTempOverride()
+end
+
+function PanelManager:GetTempOverride()
+    return self.tempOverrideTf
+end
 
 function PanelManager:Init()
     ESFN.ProfileManager:OnChange(function()
         self:RebuildAll()
+        self:UpdateWindowBar()
     end)
 
+    if ESFN.DataStore and ESFN.DataStore.OnCustomWindowChanged then
+        ESFN.DataStore:OnCustomWindowChanged(function()
+            self:UpdateWindowBar()
+            self:RefreshAll()
+        end)
+    end
+
+    if ESFN.EventBus then
+        ESFN.EventBus:RegisterEvent("MODIFIER_STATE_CHANGED", function()
+            self:UpdateTempOverride()
+        end)
+    end
+
     self:RebuildAll()
+    self:CreateWindowBar()
+    self:UpdateWindowBar()
 
     -- 0.5s throttled HUD text & visibility refresh
     ESFN.EventBus:RegisterTicker(0.5, function()
         self:RefreshAll()
+        self:UpdateWindowBar()
     end, "PanelManager")
 end
 
@@ -25,14 +110,15 @@ function PanelManager:ApplyPanelChrome(f)
     local unlocked = not ESFN.ProfileManager:IsLocked()
     local highlightedId = ESFN.OptionsFrame and ESFN.OptionsFrame.GetHighlightedPanelId and ESFN.OptionsFrame:GetHighlightedPanelId() or nil
     local isSelected = (highlightedId ~= nil and highlightedId == f.panelId)
+    local overrideTf = self.tempOverrideTf
     local borderSize = style.borderSize or 1
 
     if f.SetBackdrop then
-        if isSelected or unlocked or borderSize > 0 or (style.bgColor and (style.bgColor[4] or 0) > 0) then
+        if isSelected or unlocked or overrideTf or borderSize > 0 or (style.bgColor and (style.bgColor[4] or 0) > 0) then
             local edge = borderSize
             if isSelected then
                 edge = math.max(2, borderSize)
-            elseif unlocked then
+            elseif unlocked or overrideTf then
                 edge = math.max(1, borderSize)
             end
             f:SetBackdrop({
@@ -46,6 +132,12 @@ function PanelManager:ApplyPanelChrome(f)
             if isSelected then
                 f:SetBackdropColor(bg[1], bg[2], bg[3], math.max(0.55, bg[4] or 0))
                 f:SetBackdropBorderColor(1.0, 0.82, 0.15, 1.0)
+            elseif overrideTf == "session" then
+                f:SetBackdropColor(bg[1], bg[2], bg[3], math.max(0.50, bg[4] or 0))
+                f:SetBackdropBorderColor(0.0, 0.85, 1.0, 0.95)
+            elseif overrideTf == "custom" then
+                f:SetBackdropColor(bg[1], bg[2], bg[3], math.max(0.50, bg[4] or 0))
+                f:SetBackdropBorderColor(0.20, 0.95, 0.55, 0.95)
             elseif unlocked then
                 f:SetBackdropColor(bg[1], bg[2], bg[3], math.max(0.45, bg[4] or 0))
                 f:SetBackdropBorderColor(0.0, 0.85, 1.0, 1.0)
@@ -155,6 +247,14 @@ function PanelManager:CreateOrUpdatePanel(panelId, cfg)
             end
         end)
 
+        f:SetScript("OnEnter", function(selfFrame)
+            PanelManager:SetHovered(selfFrame, true)
+        end)
+
+        f:SetScript("OnLeave", function(selfFrame)
+            PanelManager:SetHovered(selfFrame, false)
+        end)
+
         f:SetScript("OnMouseUp", function(selfFrame, mouseBtn)
             if mouseBtn == "RightButton" and ESFN.OptionsFrame then
                 local wasPanelsOpen = ESFN.OptionsFrame:IsPanelsEditOpen()
@@ -211,9 +311,11 @@ function PanelManager:CreateOrUpdatePanel(panelId, cfg)
                 btn.fs:SetPoint("LEFT", btn, "LEFT", 0, 0)
                 btn.fs:SetJustifyH("LEFT")
                 btn:SetScript("OnEnter", function(selfBtn)
+                    PanelManager:SetHovered(selfBtn, true)
                     ESFN.TooltipBuilder:ShowForSlot(selfBtn, selfBtn.slot, selfBtn.panelName)
                 end)
-                btn:SetScript("OnLeave", function()
+                btn:SetScript("OnLeave", function(selfBtn)
+                    PanelManager:SetHovered(selfBtn, false)
                     ESFN.TooltipBuilder:Hide()
                 end)
                 btn:SetScript("OnClick", function(selfBtn, mouseBtn)
@@ -358,7 +460,7 @@ function PanelManager:RefreshPanel(f)
     for i = 1, #metrics do
         local btn = f.metricButtons[i]
         if btn then
-            local text, r, g, b, sparkVals, barRatio = ESFN.Metrics:Evaluate(metrics[i])
+            local text, r, g, b, sparkVals, barRatio = ESFN.Metrics:Evaluate(metrics[i], self.tempOverrideTf)
             btn.fs:SetText(text)
             if ESFN.SparklineRenderer then
                 btn.extraWidth = ESFN.SparklineRenderer.UpdateSparkline(btn, sparkVals, r, g, b)
@@ -412,5 +514,161 @@ function PanelManager:RebuildAll()
 
     for panelId, cfg in pairs(profile.panels) do
         self:CreateOrUpdatePanel(panelId, cfg)
+    end
+end
+
+function PanelManager:CreateWindowBar()
+    if self.windowBar then return self.windowBar end
+    if not CreateFrame then return nil end
+
+    local bar = ESFN.CreateBackdropFrame("Frame", "ESFN_CustomWindowBar", UIParent)
+    bar:SetSize(232, 26)
+    bar:SetFrameStrata("DIALOG")
+    bar:SetClampedToScreen(true)
+    bar:EnableMouse(true)
+    bar:SetBackdrop({
+        bgFile = "Interface\\Buttons\\WHITE8X8",
+        edgeFile = "Interface\\Buttons\\WHITE8X8",
+        edgeSize = 1,
+        insets = { left = 0, right = 0, top = 0, bottom = 0 },
+    })
+    bar:SetBackdropColor(0.05, 0.06, 0.09, 0.94)
+    bar:SetBackdropBorderColor(0.22, 0.35, 0.48, 0.95)
+    bar:Hide()
+
+    local function onLeaveCheck()
+        PanelManager:ScheduleHideWindowBar()
+    end
+    bar:SetScript("OnEnter", function()
+        PanelManager._windowBarHideGen = (PanelManager._windowBarHideGen or 0) + 1
+    end)
+    bar:SetScript("OnLeave", onLeaveCheck)
+
+    local recBtn = ESFN.CreateStyledButton(bar, "Start Win", 86, 20, function()
+        if ESFN.DataStore then
+            ESFN.DataStore:ToggleCustomWindow()
+        end
+    end)
+    recBtn:SetPoint("LEFT", bar, "LEFT", 4, 0)
+    recBtn:HookScript("OnEnter", function()
+        PanelManager._windowBarHideGen = (PanelManager._windowBarHideGen or 0) + 1
+    end)
+    recBtn:HookScript("OnLeave", onLeaveCheck)
+    bar.recBtn = recBtn
+
+    local resetBtn = ESFN.CreateStyledButton(bar, "Reset", 46, 20, function()
+        if ESFN.DataStore then
+            ESFN.DataStore:ResetCustomWindow()
+        end
+    end)
+    resetBtn:SetPoint("LEFT", recBtn, "RIGHT", 4, 0)
+    resetBtn:HookScript("OnEnter", function()
+        PanelManager._windowBarHideGen = (PanelManager._windowBarHideGen or 0) + 1
+    end)
+    resetBtn:HookScript("OnLeave", onLeaveCheck)
+    bar.resetBtn = resetBtn
+
+    local modeBtn = ESFN.CreateStyledButton(bar, "Mode: Auto", 86, 20, function()
+        PanelManager:CycleButtonOverride()
+    end)
+    modeBtn:SetPoint("LEFT", resetBtn, "RIGHT", 4, 0)
+    modeBtn:SetScript("OnEnter", function(selfBtn)
+        PanelManager._windowBarHideGen = (PanelManager._windowBarHideGen or 0) + 1
+        if selfBtn._applyStyle then selfBtn._applyStyle("hover") end
+        if GameTooltip then
+            GameTooltip:SetOwner(selfBtn, "ANCHOR_BOTTOM")
+            GameTooltip:ClearLines()
+            GameTooltip:AddLine("Window Mode Override", 0, 0.85, 1)
+            GameTooltip:AddLine("Click: Cycle Auto / Session / Custom for all HUD panels", 0.9, 0.9, 0.9, true)
+            GameTooltip:AddLine("Hover any HUD panel + Hold Shift: Temp Session", 0.7, 0.85, 1.0, true)
+            GameTooltip:AddLine("Hover any HUD panel + Hold Alt: Temp Custom", 0.5, 1.0, 0.7, true)
+            GameTooltip:Show()
+        end
+    end)
+    modeBtn:SetScript("OnLeave", function()
+        if GameTooltip then GameTooltip:Hide() end
+        PanelManager:UpdateWindowBar()
+        onLeaveCheck()
+    end)
+    bar.modeBtn = modeBtn
+
+    self.windowBar = bar
+    return bar
+end
+
+function PanelManager:ShowWindowBar(owner)
+    local bar = self.windowBar or self:CreateWindowBar()
+    if not bar then return end
+    self._windowBarHideGen = (self._windowBarHideGen or 0) + 1
+    local anchorTarget = owner or (ESFN.OptionsFrame and ESFN.OptionsFrame.minimapBtn) or Minimap
+    if anchorTarget then
+        bar:ClearAllPoints()
+        bar:SetPoint("TOPRIGHT", anchorTarget, "TOPLEFT", -6, 0)
+    end
+    self:UpdateWindowBar()
+    bar:Show()
+end
+
+function PanelManager:ScheduleHideWindowBar()
+    local gen = (self._windowBarHideGen or 0) + 1
+    self._windowBarHideGen = gen
+    if C_Timer and C_Timer.After then
+        C_Timer.After(0.18, function()
+            if self._windowBarHideGen ~= gen then return end
+            local bar = self.windowBar
+            if not bar or not bar:IsShown() then return end
+            local mm = ESFN.OptionsFrame and ESFN.OptionsFrame.minimapBtn
+            if (mm and mm.IsMouseOver and mm:IsMouseOver()) or (bar.IsMouseOver and bar:IsMouseOver()) then
+                return
+            end
+            bar:Hide()
+        end)
+    end
+end
+
+function PanelManager:UpdateWindowBar()
+    local bar = self.windowBar
+    if not bar then return end
+    local pm = ESFN.ProfileManager
+
+    local st = ESFN.DataStore and ESFN.DataStore:GetCustomWindowState() or { active = false, elapsed = 0 }
+    if bar.recBtn then
+        if st.active then
+            bar.recBtn.fs:SetText("[REC " .. formatMMSS(st.elapsed) .. "]")
+            ESFN.SetButtonStyle(bar.recBtn, "positive")
+        elseif (st.elapsed or 0) > 0 then
+            bar.recBtn.fs:SetText("Rec " .. formatMMSS(st.elapsed))
+            ESFN.SetButtonStyle(bar.recBtn, "default")
+        else
+            bar.recBtn.fs:SetText("Start Win")
+            ESFN.SetButtonStyle(bar.recBtn, "default")
+        end
+    end
+
+    if bar.modeBtn then
+        local ov = self.tempOverrideTf
+        if ov == "session" then
+            bar.modeBtn.fs:SetText("[VIEW: SESS]")
+            ESFN.SetButtonStyle(bar.modeBtn, "selected")
+        elseif ov == "custom" then
+            bar.modeBtn.fs:SetText("[VIEW: CUST]")
+            ESFN.SetButtonStyle(bar.modeBtn, "selected_gold")
+        else
+            bar.modeBtn.fs:SetText("Mode: Auto")
+            ESFN.SetButtonStyle(bar.modeBtn, "default")
+        end
+    end
+
+    local unlocked = pm and not pm:IsLocked()
+    if bar.SetBackdropBorderColor then
+        if unlocked then
+            bar:SetBackdropBorderColor(0.0, 0.85, 1.0, 1.0)
+        elseif self.tempOverrideTf == "session" then
+            bar:SetBackdropBorderColor(0.0, 0.85, 1.0, 0.95)
+        elseif self.tempOverrideTf == "custom" then
+            bar:SetBackdropBorderColor(0.20, 0.95, 0.55, 0.95)
+        else
+            bar:SetBackdropBorderColor(0.22, 0.35, 0.48, 0.90)
+        end
     end
 end

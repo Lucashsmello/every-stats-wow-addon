@@ -6,6 +6,9 @@ ESFN.name = addonName or "EverythingStatsForNerds"
 ESFN.version = "1.0.0"
 ESFN.debug = false
 
+_G.BINDING_HEADER_ESFN = "Everything Stats For Nerds"
+_G.BINDING_NAME_ESFN_TOGGLE_CUSTOM_WINDOW = (ESFN.L and ESFN.L["BINDING_TOGGLE_CUSTOM_WINDOW"]) or "Start / Stop Custom Time Window"
+
 -- Safe WoW 12.0 / Forever 16001 secret-value guards
 function ESFN.IsSecret(value)
     return _G.issecretvalue ~= nil and _G.issecretvalue(value) == true
@@ -368,6 +371,7 @@ function ESFN:HandleSlashCommand(raw)
         self:Print("  |cffffd100/esfn ci [toggle|90|95|99]|r — Toggle or set Confidence Interval level")
         self:Print("  |cffffd100/esfn bootstrap [on|off|low|medium|heavy]|r — Toggle & tune Bootstrap CI")
         self:Print("  |cffffd100/esfn track <Item Name> <Drop%>|r — Pin a drop odds target")
+        self:Print("  |cffffd100/esfn window [start|stop|reset|toggle|bar]|r — Control custom time window")
         self:Print("  |cffffd100/esfn reset|r — Reset current session stats")
         self:Print("  |cffffd100/esfn selftest|r — Run built-in statistical & serializer unit tests")
     elseif cmd == "stats" or cmd == "dashboard" then
@@ -434,6 +438,41 @@ function ESFN:HandleSlashCommand(raw)
             end
         end
         self:Print(self.L["TRACK_USAGE_MSG"])
+    elseif cmd == "window" or cmd == "win" then
+        local arg = rest:lower()
+        if arg == "start" then
+            if self.DataStore then
+                self.DataStore:StartCustomWindow()
+                self:Print(self.L["WINDOW_STARTED_MSG"])
+            end
+        elseif arg == "stop" then
+            if self.DataStore then
+                self.DataStore:StopCustomWindow()
+                local st = self.DataStore:GetCustomWindowState()
+                self:Print(string.format(self.L["WINDOW_STOPPED_MSG"], self.Formatter and self.Formatter.Duration(st.elapsed) or tostring(math.floor(st.elapsed or 0)) .. "s"))
+            end
+        elseif arg == "reset" or arg == "clear" then
+            if self.DataStore then
+                self.DataStore:ResetCustomWindow()
+                self:Print(self.L["WINDOW_RESET_MSG"])
+            end
+        elseif arg == "bar" then
+            if self.ProfileManager then
+                local nextShow = not self.ProfileManager:GetShowCustomWindowBar()
+                self.ProfileManager:SetShowCustomWindowBar(nextShow)
+                self:Print(string.format(self.L["WINDOW_BAR_TOGGLED_MSG"], nextShow and "|cff00ff00SHOWN|r" or "|cffff4444HIDDEN|r"))
+            end
+        else
+            if self.DataStore then
+                local active = self.DataStore:ToggleCustomWindow()
+                if active then
+                    self:Print(self.L["WINDOW_STARTED_MSG"])
+                else
+                    local st = self.DataStore:GetCustomWindowState()
+                    self:Print(string.format(self.L["WINDOW_STOPPED_MSG"], self.Formatter and self.Formatter.Duration(st.elapsed) or tostring(math.floor(st.elapsed or 0)) .. "s"))
+                end
+            end
+        end
     elseif cmd == "reset" then
         if self.DataStore then
             self.DataStore:ResetSession()

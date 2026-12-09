@@ -429,6 +429,46 @@ function SelfTest:RunAll()
         check("Registry:Inspect(move.speed_avg) works without errors", inspSpd and inspSpd.formula and #inspSpd.inputs > 0)
     end
 
+    -- Custom Time Window lifecycle & Metrics:Evaluate overrideTf
+    if ESFN.DataStore and ESFN.DataStore.StartCustomWindow then
+        local ds = ESFN.DataStore
+        local prevCW = ds.charDB and ds.charDB.customWindow
+        local prevKillsSession = ds.session and ds.session.kills or 0
+        local prevKillsLifetime = ds.lifetime and ds.lifetime.kills or 0
+        local prevKillsAccount = ds.account and ds.account.kills or 0
+
+        ds:ResetCustomWindow()
+        check("Custom window starts inactive with 0 kills", not ds:IsCustomWindowActive() and (ds:GetBucket("custom").kills or 0) == 0)
+
+        ds:StartCustomWindow()
+        check("StartCustomWindow activates recording", ds:IsCustomWindowActive())
+        ds:AddScalar("kills", 3)
+        ds:AddScalar("elapsed", 36)
+        ds:AddMapCount("mobsKilled", "Test Kobold", 3)
+        check("AddScalar writes to custom while active", (ds:GetBucket("custom").kills or 0) == 3 and (ds:GetBucket("custom").mobsKilled["Test Kobold"] or 0) == 3)
+
+        ds:StopCustomWindow()
+        check("StopCustomWindow stops recording and preserves data", not ds:IsCustomWindowActive() and (ds:GetBucket("custom").kills or 0) == 3)
+        ds:AddScalar("kills", 5)
+        check("AddScalar does not write to custom when stopped", (ds:GetBucket("custom").kills or 0) == 3)
+
+        if ESFN.Metrics and ESFN.Metrics.Evaluate then
+            local slot = { id = "grind.kills_per_hour", timeframe = "live", labelMode = "none" }
+            local customTxt = ESFN.Metrics:Evaluate(slot, "custom")
+            check("Metrics:Evaluate(slot, 'custom') uses override without mutating slot", slot.timeframe == "live" and type(customTxt) == "string" and customTxt ~= "ERR")
+        end
+
+        -- Restore original customWindow and test counters
+        if ds.session then ds.session.kills = prevKillsSession; if ds.session.mobsKilled then ds.session.mobsKilled["Test Kobold"] = nil end end
+        if ds.lifetime then ds.lifetime.kills = prevKillsLifetime; if ds.lifetime.mobsKilled then ds.lifetime.mobsKilled["Test Kobold"] = nil end end
+        if ds.account then ds.account.kills = prevKillsAccount; if ds.account.mobsKilled then ds.account.mobsKilled["Test Kobold"] = nil end end
+        if ds.charDB then
+            ds.charDB.customWindow = prevCW
+            ds.customWindow = prevCW
+            ds.custom = prevCW and prevCW.bucket or nil
+        end
+    end
+
     local summary = string.format("SelfTest complete: |cff00ff00%d passed|r, |cffff4444%d failed|r.", passed, failed)
     if ESFN.Print then ESFN:Print(summary) else print(summary) end
     for i = 1, #failures do

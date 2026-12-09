@@ -35,6 +35,12 @@ function Dashboard:Init()
     self.activeTab = "overview"
     self.activeTimeframe = "session"
     self.frame = nil
+
+    if ESFN.DataStore and ESFN.DataStore.OnCustomWindowChanged then
+        ESFN.DataStore:OnCustomWindowChanged(function()
+            self:Refresh()
+        end)
+    end
 end
 
 function Dashboard:CreateFrame()
@@ -93,15 +99,38 @@ function Dashboard:CreateFrame()
 
     -- Timeframe bar
     f.tfButtons = {}
-    local tfs = { { id = "session", label = "Session" }, { id = "alltime", label = "All-Time (Char)" }, { id = "account", label = "Account-Wide" } }
+    local tfs = {
+        { id = "session", label = "Session" },
+        { id = "custom",  label = "Custom Window" },
+        { id = "alltime", label = "All-Time (Char)" },
+        { id = "account", label = "Account-Wide" },
+    }
     for i, tf in ipairs(tfs) do
-        local tb = makeButton(f, tf.label, 110, 20, function()
+        local tb = makeButton(f, tf.label, 102, 20, function()
             self.activeTimeframe = tf.id
             self:Refresh()
         end)
-        tb:SetPoint("TOPLEFT", 14 + (i - 1) * 116, -40)
+        tb:SetPoint("TOPLEFT", 14 + (i - 1) * 108, -40)
         f.tfButtons[tf.id] = tb
     end
+
+    local winResetBtn = makeButton(f, "Reset Win", 74, 20, function()
+        if ESFN.DataStore then
+            ESFN.DataStore:ResetCustomWindow()
+        end
+        self:Refresh()
+    end)
+    winResetBtn:SetPoint("TOPRIGHT", -14, -40)
+    f.winResetBtn = winResetBtn
+
+    local winBtn = makeButton(f, "Start Window", 118, 20, function()
+        if ESFN.DataStore then
+            ESFN.DataStore:ToggleCustomWindow()
+        end
+        self:Refresh()
+    end)
+    winBtn:SetPoint("RIGHT", winResetBtn, "LEFT", -6, 0)
+    f.winBtn = winBtn
 
     -- Category Tabs (compact fit for 9 tabs across 740px)
     f.tabButtons = {}
@@ -532,6 +561,22 @@ function Dashboard:Refresh()
     local effectiveTf = (self.activeTab == "account") and "account" or self.activeTimeframe
     for id, btn in pairs(self.frame.tfButtons) do
         ESFN.SetButtonStyle(btn, id == effectiveTf and "selected_gold" or "default")
+    end
+
+    if self.frame.winBtn and ESFN.DataStore then
+        local st = ESFN.DataStore:GetCustomWindowState()
+        if st.active then
+            local dur = ESFN.Formatter and ESFN.Formatter.Duration(st.elapsed) or (tostring(math.floor(st.elapsed or 0)) .. "s")
+            self.frame.winBtn.fs:SetText("Stop [" .. dur .. "]")
+            ESFN.SetButtonStyle(self.frame.winBtn, "positive")
+        elseif (st.elapsed or 0) > 0 then
+            local dur = ESFN.Formatter and ESFN.Formatter.Duration(st.elapsed) or (tostring(math.floor(st.elapsed or 0)) .. "s")
+            self.frame.winBtn.fs:SetText("Start (" .. dur .. ")")
+            ESFN.SetButtonStyle(self.frame.winBtn, "default")
+        else
+            self.frame.winBtn.fs:SetText("Start Window")
+            ESFN.SetButtonStyle(self.frame.winBtn, "default")
+        end
     end
 
     self.frame.bodyText:SetText(self:BuildTabText())

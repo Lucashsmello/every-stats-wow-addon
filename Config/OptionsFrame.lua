@@ -5,7 +5,7 @@ ESFN.OptionsFrame = OptionsFrame
 
 local LAYOUT_CYCLE = { "HORIZONTAL", "VERTICAL", "GRID", "FLOATING" }
 local VIS_CYCLE = { "ALWAYS", "IN_COMBAT", "OUT_OF_COMBAT", "NON_RESTED", "INSTANCE_ONLY" }
-local TF_CYCLE = { "live", "rolling5m", "rolling15m", "rolling60m", "session", "alltime" }
+local TF_CYCLE = { "live", "rolling5m", "rolling15m", "rolling60m", "session", "custom", "alltime" }
 local CI_CYCLE = { "inherit", "on", "off" }
 
 local function nextInCycle(list, cur)
@@ -104,8 +104,9 @@ function OptionsFrame:UpdateMinimapButton()
     end
     local angle = (cfg and cfg.angle) or 220
     local rad = math.rad(angle)
-    local x = math.cos(rad) * 80
-    local y = math.sin(rad) * 80
+    local radius = math.max(80, ((Minimap and Minimap.GetWidth and Minimap:GetWidth() or 140) / 2) + 4)
+    local x = math.cos(rad) * radius
+    local y = math.sin(rad) * radius
     btn:ClearAllPoints()
     btn:SetPoint("CENTER", Minimap, "CENTER", x, y)
     btn:Show()
@@ -121,7 +122,7 @@ function OptionsFrame:CreateMinimapButton()
     local btn = CreateFrame("Button", "ESFN_MinimapButton", Minimap)
     btn:SetSize(31, 31)
     btn:SetFrameStrata("MEDIUM")
-    btn:SetFrameLevel(8)
+    btn:SetFrameLevel(math.max(8, (Minimap:GetFrameLevel() or 1) + 5))
     btn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     btn:RegisterForDrag("LeftButton")
     btn:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
@@ -179,8 +180,11 @@ function OptionsFrame:CreateMinimapButton()
     end)
 
     btn:SetScript("OnEnter", function(b)
+        if ESFN.PanelManager and ESFN.PanelManager.ShowWindowBar then
+            ESFN.PanelManager:ShowWindowBar(b)
+        end
         if not GameTooltip then return end
-        GameTooltip:SetOwner(b, "ANCHOR_LEFT")
+        GameTooltip:SetOwner(b, "ANCHOR_BOTTOMLEFT")
         GameTooltip:ClearLines()
         GameTooltip:AddLine("|cff00d4ffEverything Stats For Nerds|r")
         GameTooltip:AddLine("|cff00ff00Left-Click:|r Open Nerd Dashboard", 0.85, 0.85, 0.85)
@@ -191,10 +195,38 @@ function OptionsFrame:CreateMinimapButton()
     end)
     btn:SetScript("OnLeave", function()
         if GameTooltip then GameTooltip:Hide() end
+        if ESFN.PanelManager and ESFN.PanelManager.ScheduleHideWindowBar then
+            ESFN.PanelManager:ScheduleHideWindowBar()
+        end
     end)
 
     self.minimapBtn = btn
     self:UpdateMinimapButton()
+
+    if AddonCompartmentFrame and AddonCompartmentFrame.RegisterAddon then
+        AddonCompartmentFrame:RegisterAddon({
+            text = "Everything Stats For Nerds",
+            icon = "Interface\\Icons\\INV_Misc_Spyglass_03",
+            notCheckable = true,
+            func = function(_, _, _, _, mouseBtn)
+                if mouseBtn == "RightButton" then
+                    self:Toggle()
+                elseif ESFN.Dashboard then
+                    ESFN.Dashboard:Toggle()
+                end
+            end,
+            funcOnEnter = function(menuItem)
+                if ESFN.PanelManager and ESFN.PanelManager.ShowWindowBar then
+                    ESFN.PanelManager:ShowWindowBar(menuItem)
+                end
+            end,
+            funcOnLeave = function()
+                if ESFN.PanelManager and ESFN.PanelManager.ScheduleHideWindowBar then
+                    ESFN.PanelManager:ScheduleHideWindowBar()
+                end
+            end,
+        })
+    end
 end
 
 function OptionsFrame:CreateFrame()
