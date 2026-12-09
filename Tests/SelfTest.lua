@@ -249,6 +249,36 @@ function SelfTest:RunAll()
             pm:SwitchProfile(origProfileName)
         end
         db.lastBackup = origBackup
+
+        -- Validate all starter presets, metadata, and metric IDs
+        local presetNames = pm.GetStarterPresetNames()
+        check("GetStarterPresetNames has rich variety (>= 8)", type(presetNames) == "table" and #presetNames >= 8)
+        local hasLeveling = false
+        for _, pName in ipairs(presetNames) do
+            if pName == "Leveling Sprint" then hasLeveling = true end
+            local meta = pm.GetStarterPresetMeta and pm.GetStarterPresetMeta(pName)
+            check("Preset has metadata & description: " .. pName, meta ~= nil and type(meta.desc) == "string" and meta.desc ~= "")
+            local built = pm.CreatePresetProfile(pName)
+            local enabledPanels = 0
+            local allMetricsValid = true
+            local missingMetric = nil
+            if built and type(built.panels) == "table" then
+                for _, pCfg in pairs(built.panels) do
+                    if pCfg.enabled then enabledPanels = enabledPanels + 1 end
+                    if type(pCfg.metrics) == "table" and ESFN.Metrics and ESFN.Metrics.Get then
+                        for _, mCfg in ipairs(pCfg.metrics) do
+                            if not ESFN.Metrics:Get(mCfg.id) then
+                                allMetricsValid = false
+                                missingMetric = mCfg.id
+                            end
+                        end
+                    end
+                end
+            end
+            check("Preset builds >= 1 enabled panel: " .. pName, enabledPanels >= 1)
+            check("Preset metrics all registered: " .. pName, allMetricsValid, missingMetric)
+        end
+        check("Leveling Sprint preset exists", hasLeveling)
     end
 
     -- 11. Metric Inspection & CI Diagnostics

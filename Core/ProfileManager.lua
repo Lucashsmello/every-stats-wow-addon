@@ -120,51 +120,246 @@ function ProfileManager.CreateDefaultProfile()
     }
 end
 
+local function metricCfg(id, timeframe, label, extra)
+    local cfg = {
+        id = id,
+        timeframe = timeframe,
+        label = label,
+        showCI = "inherit",
+        colorMode = "dynamic",
+    }
+    if extra then
+        for k, v in pairs(extra) do
+            cfg[k] = v
+        end
+    end
+    return cfg
+end
+
+local STARTER_PRESETS = {
+    {
+        name = "Leveling Sprint",
+        desc = "XP/h, ETA, mobs to level, quest vs mob XP, ding & death odds, plus combat badge.",
+        quick = true,
+    },
+    {
+        name = "Full Nerd HUD",
+        desc = "Balanced all-in-one telemetry bar with luck, probability & grind side box.",
+        quick = true,
+    },
+    {
+        name = "Minimalist Bar",
+        desc = "Clean single-row bar with speed, XP/h, gold/h, luck, and DPS.",
+        quick = true,
+    },
+    {
+        name = "Dungeon & Raid",
+        desc = "DPS, HPS, DTPS, APM, GCD uptime, combat breakdown grid, and instance roll badge.",
+        quick = true,
+    },
+    {
+        name = "PvP Hunter",
+        desc = "Rogues killed, PvP streak, honor/h, nemesis tracking, and combat survival.",
+    },
+    {
+        name = "Gold & Economy",
+        desc = "Gold/h, loot value/h, bag space bar, repair burn, drop odds, and loot quality.",
+    },
+    {
+        name = "Gatherer",
+        desc = "Speed, nodes/h sparkline, skill-up rate, bag space bar, trash value, and gold/h.",
+    },
+    {
+        name = "RNG & Probability",
+        desc = "Luck Z-scores, crit droughts, roll luck, streak rarity, and probability lab grid.",
+    },
+    {
+        name = "Explorer & Social",
+        desc = "Zone & coords, travel state split, jumps, taxi/hearth stats, group split, and chat.",
+    },
+}
+
+local STARTER_PRESET_MAP = {}
+for _, info in ipairs(STARTER_PRESETS) do
+    STARTER_PRESET_MAP[info.name] = info
+end
+
+function ProfileManager.GetStarterPresets()
+    return STARTER_PRESETS
+end
+
+function ProfileManager.GetStarterPresetMeta(presetName)
+    return STARTER_PRESET_MAP[presetName]
+end
+
 function ProfileManager.GetStarterPresetNames()
-    return { "Full Nerd HUD", "Minimalist Bar", "PvP Hunter", "Gatherer" }
+    local names = {}
+    for _, info in ipairs(STARTER_PRESETS) do
+        table.insert(names, info.name)
+    end
+    return names
 end
 
 function ProfileManager.CreatePresetProfile(presetName)
     local base = ProfileManager.CreateDefaultProfile()
-    if presetName == "Minimalist Bar" then
-        base.panels["panel_grind_box"].enabled = false
-        base.panels["panel_floating_speed"].enabled = false
-        base.panels["panel_top_bar"].metrics = {
-            { id = "move.speed_pct", timeframe = "live", label = "SPD", showCI = "inherit", colorMode = "dynamic" },
-            { id = "xp.per_hour", timeframe = "rolling15m", label = "XP/h", showCI = "inherit", colorMode = "dynamic", showSparkline = true },
-            { id = "econ.gold_per_hour", timeframe = "session", label = "G/h", showCI = "inherit", colorMode = "dynamic" },
-            { id = "luck.composite", timeframe = "live", label = "Luck", showCI = "inherit", colorMode = "dynamic" },
-            { id = "combat.dps", timeframe = "live", label = "DPS", showCI = "inherit", colorMode = "dynamic" },
+    local top = base.panels["panel_top_bar"]
+    local box = base.panels["panel_grind_box"]
+    local badge = base.panels["panel_floating_speed"]
+
+    if presetName == "Leveling Sprint" then
+        top.name = "Leveling Bar"
+        top.metrics = {
+            metricCfg("xp.per_hour", "rolling15m", "XP/h", { showSparkline = true }),
+            metricCfg("xp.eta", "rolling15m", "ETA"),
+            metricCfg("xp.mobs_to_level", "session", "Mobs->Lvl"),
+            metricCfg("grind.kills_per_hour", "rolling15m", "Kills/h"),
+            metricCfg("grind.downtime", "session", "Active"),
+            metricCfg("move.speed_pct", "live", "SPD"),
+        }
+        box.name = "Leveling & Ding Odds"
+        box.metrics = {
+            metricCfg("xp.mobs_per_hour", "rolling15m", "MobXP/h"),
+            metricCfg("xp.quests_per_hour", "rolling15m", "QstXP/h"),
+            metricCfg("prob.ding_odds", "rolling15m", "P(Ding 1h)"),
+            metricCfg("prob.death_before_ding", "session", "P(Die)"),
+            metricCfg("xp.peak_15m", "alltime", "Best 15m"),
+            metricCfg("econ.bag_space", "live", "Bags", { showBar = true }),
+        }
+        badge.name = "Combat Survival"
+        badge.enabled = true
+        badge.visibility.mode = "IN_COMBAT"
+        badge.metrics = {
+            metricCfg("combat.dps", "live", "DPS"),
+            metricCfg("combat.mana_eff", "session", "Mana"),
+        }
+    elseif presetName == "Minimalist Bar" then
+        box.enabled = false
+        badge.enabled = false
+        top.metrics = {
+            metricCfg("move.speed_pct", "live", "SPD"),
+            metricCfg("xp.per_hour", "rolling15m", "XP/h", { showSparkline = true }),
+            metricCfg("econ.gold_per_hour", "session", "G/h"),
+            metricCfg("luck.composite", "live", "Luck"),
+            metricCfg("combat.dps", "live", "DPS"),
+        }
+    elseif presetName == "Dungeon & Raid" then
+        top.name = "Combat Telemetry"
+        top.metrics = {
+            metricCfg("combat.dps", "live", "DPS", { showSparkline = true }),
+            metricCfg("combat.hps", "live", "HPS"),
+            metricCfg("combat.dtps", "live", "DTPS"),
+            metricCfg("combat.apm", "live", "APM"),
+            metricCfg("combat.gcd_uptime", "session", "GCD%"),
+            metricCfg("combat.uptime", "session", "Cbt%"),
+        }
+        box.name = "Combat Breakdown"
+        box.layout = "GRID"
+        box.gridCols = 2
+        box.metrics = {
+            metricCfg("combat.top_spell", "session", "Top Spell"),
+            metricCfg("combat.overkill", "session", "OK%"),
+            metricCfg("combat.overheal", "session", "OH%"),
+            metricCfg("combat.mana_eff", "session", "Mana"),
+            metricCfg("combat.records", "alltime", "MaxCrit"),
+            metricCfg("luck.crit", "session", "Crit"),
+        }
+        badge.name = "Instance Rolls & Survival"
+        badge.enabled = true
+        badge.visibility.mode = "INSTANCE_ONLY"
+        badge.metrics = {
+            metricCfg("luck.rolls", "session", "Rolls"),
+            metricCfg("quirky.near_death", "session", "Escapes"),
         }
     elseif presetName == "PvP Hunter" then
-        base.panels["panel_top_bar"].name = "PvP Hunter Bar"
-        base.panels["panel_top_bar"].metrics = {
-            { id = "combat.rogues_killed", timeframe = "alltime", label = "Rogues", showCI = "inherit", colorMode = "dynamic" },
-            { id = "combat.rogues_killed_today", timeframe = "alltime", label = "Today", showCI = "inherit", colorMode = "dynamic" },
-            { id = "pvp.streak", timeframe = "session", label = "Streak", showCI = "inherit", colorMode = "dynamic" },
-            { id = "pvp.honor_hr", timeframe = "session", label = "Honor/h", showCI = "inherit", colorMode = "dynamic" },
-            { id = "pvp.nemesis", timeframe = "alltime", label = "Nemesis", showCI = "inherit", colorMode = "dynamic" },
-            { id = "luck.composite", timeframe = "live", label = "Luck", showCI = "inherit", colorMode = "dynamic" },
+        top.name = "PvP Hunter Bar"
+        top.metrics = {
+            metricCfg("combat.rogues_killed", "alltime", "Rogues"),
+            metricCfg("combat.rogues_killed_today", "alltime", "Today"),
+            metricCfg("pvp.streak", "session", "Streak"),
+            metricCfg("pvp.honor_hr", "session", "Honor/h", { showSparkline = true }),
+            metricCfg("pvp.nemesis", "alltime", "Nemesis"),
+            metricCfg("luck.composite", "live", "Luck"),
         }
-        base.panels["panel_grind_box"].name = "Combat & Survival"
-        base.panels["panel_grind_box"].metrics = {
-            { id = "combat.dps", timeframe = "live", label = "DPS", showCI = "inherit", colorMode = "dynamic", showSparkline = true },
-            { id = "quirky.near_death", timeframe = "session", label = "Escapes", showCI = "inherit", colorMode = "dynamic" },
-            { id = "combat.kd_ratio", timeframe = "session", label = "K/D", showCI = "inherit", colorMode = "dynamic" },
+        box.name = "Combat & Survival"
+        box.metrics = {
+            metricCfg("combat.dps", "live", "DPS", { showSparkline = true }),
+            metricCfg("quirky.near_death", "session", "Escapes"),
+            metricCfg("combat.kd_ratio", "session", "K/D"),
+            metricCfg("pvp.class_breakdown", "alltime", "Top Class"),
+            metricCfg("combat.survival", "session", "Alive"),
+        }
+    elseif presetName == "Gold & Economy" then
+        top.name = "Gold & Loot Bar"
+        top.metrics = {
+            metricCfg("econ.gold_per_hour", "session", "G/h", { showSparkline = true }),
+            metricCfg("econ.loot_value_hr", "session", "Loot/h"),
+            metricCfg("econ.grey_value", "live", "Trash"),
+            metricCfg("econ.repair_burn", "session", "Repair/h"),
+            metricCfg("econ.bag_space", "live", "Bags", { showBar = true }),
+            metricCfg("move.speed_pct", "live", "SPD"),
+        }
+        box.name = "Farm & Drop Odds"
+        box.metrics = {
+            metricCfg("econ.trade_mail_flow", "session", "Trade/Mail"),
+            metricCfg("econ.loot_quality", "session", "LootQ"),
+            metricCfg("prob.drop_odds", "session", "DropOdds"),
+            metricCfg("grind.kills_per_hour", "rolling15m", "Kills/h"),
+            metricCfg("grind.top_mob", "session", "Top Mob"),
         }
     elseif presetName == "Gatherer" then
-        base.panels["panel_top_bar"].name = "Gatherer Bar"
-        base.panels["panel_top_bar"].metrics = {
-            { id = "move.speed_pct", timeframe = "live", label = "SPD", showCI = "inherit", colorMode = "dynamic" },
-            { id = "prof.nodes_hr", timeframe = "session", label = "Nodes/h", showCI = "inherit", colorMode = "dynamic", showSparkline = true },
-            { id = "econ.bag_space", timeframe = "live", label = "Bags", showCI = "inherit", colorMode = "dynamic", showBar = true },
-            { id = "econ.grey_value", timeframe = "live", label = "Trash", showCI = "inherit", colorMode = "dynamic" },
-            { id = "econ.gold_per_hour", timeframe = "session", label = "G/h", showCI = "inherit", colorMode = "dynamic" },
+        top.name = "Gatherer Bar"
+        top.metrics = {
+            metricCfg("move.speed_pct", "live", "SPD"),
+            metricCfg("prof.nodes_hr", "session", "Nodes/h", { showSparkline = true }),
+            metricCfg("prof.skill_luck", "session", "SkillUp"),
+            metricCfg("econ.bag_space", "live", "Bags", { showBar = true }),
+            metricCfg("econ.grey_value", "live", "Trash"),
+            metricCfg("econ.gold_per_hour", "session", "G/h"),
         }
-        base.panels["panel_grind_box"].enabled = false
+        box.enabled = false
+    elseif presetName == "RNG & Probability" then
+        top.name = "RNG & Luck Bar"
+        top.metrics = {
+            metricCfg("luck.composite", "live", "Luck", { showSparkline = true }),
+            metricCfg("luck.crit", "session", "Crit"),
+            metricCfg("luck.crit_streak", "session", "Streak"),
+            metricCfg("luck.avoidance", "session", "Miss%"),
+            metricCfg("luck.rolls", "session", "Rolls"),
+            metricCfg("prob.next_cast", "live", "P(Crit3)"),
+        }
+        box.name = "Probability Lab"
+        box.layout = "GRID"
+        box.gridCols = 2
+        box.metrics = {
+            metricCfg("prob.streak_rarity", "live", "Rarity"),
+            metricCfg("prob.drop_odds", "session", "DropOdds"),
+            metricCfg("prob.roll_odds", "live", "RollOdds"),
+            metricCfg("prob.ding_odds", "rolling15m", "P(Ding 1h)"),
+            metricCfg("prob.death_before_ding", "session", "P(Die)"),
+            metricCfg("quirky.fall_survives", "session", "Falls"),
+        }
+    elseif presetName == "Explorer & Social" then
+        top.name = "Explorer Bar"
+        top.metrics = {
+            metricCfg("move.coords_zone", "live", "Loc"),
+            metricCfg("move.speed_pct", "live", "SPD"),
+            metricCfg("move.distance", "session", "Dist"),
+            metricCfg("move.state_split", "session", "Travel"),
+            metricCfg("move.zones_visited", "alltime", "Zones"),
+            metricCfg("social.group_split", "session", "Group%"),
+        }
+        box.name = "Travel & Social"
+        box.metrics = {
+            metricCfg("move.top_zone", "session", "Top Zone"),
+            metricCfg("move.taxi_stats", "session", "Travel+"),
+            metricCfg("move.jumps", "session", "Jumps"),
+            metricCfg("social.chat_apm", "session", "Chat/m"),
+            metricCfg("social.emotes", "session", "Emotes"),
+            metricCfg("quirky.fall_survives", "session", "Falls"),
+        }
     else -- "Full Nerd HUD"
-        base.panels["panel_top_bar"].metrics[2].showSparkline = true
-        base.panels["panel_top_bar"].metrics[6].showSparkline = true
+        top.metrics[2].showSparkline = true
+        top.metrics[6].showSparkline = true
     end
     return base
 end

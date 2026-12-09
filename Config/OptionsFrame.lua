@@ -282,27 +282,38 @@ function OptionsFrame:CreateFrame()
     presetLbl:SetPoint("TOPLEFT", 14, -68)
     presetLbl:SetText("Presets:")
 
-    local presets = ESFN.ProfileManager.GetStarterPresetNames()
+    local presets = ESFN.ProfileManager.GetStarterPresets and ESFN.ProfileManager.GetStarterPresets() or {}
     local prevP = presetLbl
-    for _, pName in ipairs(presets) do
-        local pb = makeBtn(panelsView, pName, 96, 18, function()
-            self:ShowPresetConfirmModal(pName)
-        end)
-        pb:HookScript("OnEnter", function(btn)
-            if GameTooltip then
-                GameTooltip:SetOwner(btn, "ANCHOR_TOP")
-                GameTooltip:ClearLines()
-                GameTooltip:AddLine(pName, 0, 0.85, 1)
-                GameTooltip:AddLine("Click to apply as a new profile or overwrite current (with confirmation).", 0.8, 0.8, 0.8, true)
-                GameTooltip:Show()
-            end
-        end)
-        pb:HookScript("OnLeave", function()
-            if GameTooltip then GameTooltip:Hide() end
-        end)
-        pb:SetPoint("LEFT", prevP, "RIGHT", 6, 0)
-        prevP = pb
+    for _, info in ipairs(presets) do
+        if info.quick then
+            local pName = info.name
+            local pb = makeBtn(panelsView, pName, 112, 18, function()
+                self:ShowPresetConfirmModal(pName)
+            end)
+            pb:HookScript("OnEnter", function(btn)
+                if GameTooltip then
+                    GameTooltip:SetOwner(btn, "ANCHOR_TOP")
+                    GameTooltip:ClearLines()
+                    GameTooltip:AddLine(pName, 0, 0.85, 1)
+                    if info.desc then
+                        GameTooltip:AddLine(info.desc, 0.9, 0.9, 0.9, true)
+                    end
+                    GameTooltip:AddLine("Click to apply as a new profile or overwrite current (with confirmation).", 0.65, 0.65, 0.65, true)
+                    GameTooltip:Show()
+                end
+            end)
+            pb:HookScript("OnLeave", function()
+                if GameTooltip then GameTooltip:Hide() end
+            end)
+            pb:SetPoint("LEFT", prevP, "RIGHT", 6, 0)
+            prevP = pb
+        end
     end
+
+    f.allPresetsBtn = makeBtn(panelsView, "All Presets (" .. tostring(#presets) .. ") v", 118, 18, function()
+        self:TogglePresetMenu()
+    end)
+    f.allPresetsBtn:SetPoint("LEFT", prevP, "RIGHT", 8, 0)
 
     f.profBtn = makeBtn(panelsView, "Profile: Default v", 140, 22, function()
         self:ToggleProfileMenu()
@@ -698,6 +709,7 @@ function OptionsFrame:CreateFrame()
         if f.presetModal then f.presetModal:Hide() end
         if f.confirmModal then f.confirmModal:Hide() end
         if f.profileMenu then f.profileMenu:Hide() end
+        if f.presetMenu then f.presetMenu:Hide() end
         self:HidePanelContextMenu()
         if ESFN.PanelManager and ESFN.PanelManager.UpdateSelectionHighlights then
             ESFN.PanelManager:UpdateSelectionHighlights()
@@ -722,7 +734,7 @@ function OptionsFrame:ShowPresetConfirmModal(presetName)
         end
 
         local box = ESFN.CreateBackdropFrame("Frame", nil, overlay)
-        box:SetSize(450, 172)
+        box:SetSize(450, 196)
         box:SetPoint("CENTER")
         if box.SetBackdrop then
             box:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
@@ -776,9 +788,12 @@ function OptionsFrame:ShowPresetConfirmModal(presetName)
     local modal = f.presetModal
     modal._pendingPreset = presetName
     local activeName = ESFN.ProfileManager.activeProfileName or "Default"
+    local meta = ESFN.ProfileManager.GetStarterPresetMeta and ESFN.ProfileManager.GetStarterPresetMeta(presetName)
+    local descLine = (meta and meta.desc) and ("|cffb8d4e8" .. meta.desc .. "|r\n\n") or ""
     modal.box.title:SetText(string.format(ESFN.L["PRESET_MODAL_TITLE"], tostring(presetName)))
-    modal.box.body:SetText(string.format(ESFN.L["PRESET_MODAL_BODY"], tostring(activeName)))
+    modal.box.body:SetText(descLine .. string.format(ESFN.L["PRESET_MODAL_BODY"], tostring(activeName)))
     if f.profileMenu then f.profileMenu:Hide() end
+    if f.presetMenu then f.presetMenu:Hide() end
     self:HidePanelContextMenu()
     modal:Show()
 end
@@ -786,6 +801,7 @@ end
 function OptionsFrame:ShowConfirmModal(opts)
     local f = self:CreateFrame()
     if f.profileMenu then f.profileMenu:Hide() end
+    if f.presetMenu then f.presetMenu:Hide() end
     self:HidePanelContextMenu()
     if not f.confirmModal then
         local overlay = ESFN.CreateBackdropFrame("Frame", nil, f)
@@ -1060,9 +1076,85 @@ function OptionsFrame:ShowPanelContextMenu(panelId, anchorBtn)
     m:Show()
 end
 
+function OptionsFrame:TogglePresetMenu()
+    local f = self:CreateFrame()
+    self:HidePanelContextMenu()
+    if f.profileMenu then f.profileMenu:Hide() end
+    if f.presetMenu and f.presetMenu:IsShown() then
+        f.presetMenu:Hide()
+        return
+    end
+    self:RefreshPresetMenu()
+    f.presetMenu:Show()
+end
+
+function OptionsFrame:RefreshPresetMenu()
+    local f = self:CreateFrame()
+    if not f.presetMenu then
+        local m = ESFN.CreateBackdropFrame("Frame", nil, f)
+        m:SetWidth(460)
+        m:SetPoint("TOPLEFT", f.allPresetsBtn, "BOTTOMLEFT", -210, -2)
+        m:SetFrameLevel(f:GetFrameLevel() + 18)
+        m:EnableMouse(true)
+        if m.SetBackdrop then
+            m:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
+            m:SetBackdropColor(0.07, 0.08, 0.12, 0.98)
+            m:SetBackdropBorderColor(0.18, 0.55, 0.78, 0.95)
+        end
+        m.itemBtns = {}
+        f.presetMenu = m
+    end
+
+    local m = f.presetMenu
+    for _, btn in ipairs(m.itemBtns) do btn:Hide() end
+
+    local presets = ESFN.ProfileManager.GetStarterPresets and ESFN.ProfileManager.GetStarterPresets() or {}
+    local y = -8
+    for idx, info in ipairs(presets) do
+        local btn = m.itemBtns[idx]
+        if not btn then
+            btn = ESFN.CreateBackdropFrame("Button", nil, m)
+            btn:SetSize(444, 34)
+            if btn.SetBackdrop then
+                btn:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
+                btn:SetBackdropColor(0.11, 0.13, 0.19, 0.92)
+                btn:SetBackdropBorderColor(0.20, 0.28, 0.40, 0.85)
+            end
+            btn.titleFs = btn:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+            btn.titleFs:SetPoint("TOPLEFT", 8, -4)
+            btn.titleFs:SetJustifyH("LEFT")
+            btn.descFs = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            btn.descFs:SetPoint("TOPLEFT", 8, -17)
+            btn.descFs:SetPoint("RIGHT", -8, 0)
+            btn.descFs:SetJustifyH("LEFT")
+            btn.descFs:SetWordWrap(false)
+            btn.descFs:SetTextColor(0.72, 0.78, 0.86)
+            btn:SetScript("OnEnter", function(b)
+                if b.SetBackdropBorderColor then b:SetBackdropBorderColor(0.25, 0.75, 0.98, 1) end
+            end)
+            btn:SetScript("OnLeave", function(b)
+                if b.SetBackdropBorderColor then b:SetBackdropBorderColor(0.20, 0.28, 0.40, 0.85) end
+            end)
+            m.itemBtns[idx] = btn
+        end
+        btn:SetPoint("TOPLEFT", 8, y)
+        btn.titleFs:SetText("|cff00d4ff" .. tostring(info.name) .. "|r")
+        btn.descFs:SetText(tostring(info.desc or ""))
+        btn:SetScript("OnClick", function()
+            m:Hide()
+            self:ShowPresetConfirmModal(info.name)
+        end)
+        btn:Show()
+        y = y - 38
+    end
+
+    m:SetHeight(math.abs(y) + 6)
+end
+
 function OptionsFrame:ToggleProfileMenu()
     local f = self:CreateFrame()
     self:HidePanelContextMenu()
+    if f.presetMenu then f.presetMenu:Hide() end
     if f.profileMenu and f.profileMenu:IsShown() then
         f.profileMenu:Hide()
         return
