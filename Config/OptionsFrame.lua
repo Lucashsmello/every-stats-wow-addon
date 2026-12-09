@@ -550,7 +550,7 @@ function OptionsFrame:CreateFrame()
 
     local ciDesc = ciCard:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     ciDesc:SetPoint("TOPLEFT", 14, -32)
-    ciDesc:SetText("Student's t parametric CIs + optional BCa Bootstrap resampling (auto-activates at n >= 8; higher B = smoother CI, higher CPU).")
+    ciDesc:SetText("Hybrid Renewal Delta-Method (events) & Newey-West HAC (fine ticks) CIs + optional Pairs / Circular Block BCa Bootstrap (n >= 8).")
 
     f.ciToggleBtn = makeBtn(ciCard, "Global CI: ON", 115, 22, function()
         local pm = ESFN.ProfileManager

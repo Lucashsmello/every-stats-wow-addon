@@ -14,10 +14,11 @@ function MovementEngine:Init()
     self.wasFalling = false
     self.moneyBeforeTaxi = GetMoney and GetMoney() or 0
 
-    self.jumpWindow5m = ESFN.RollingWindow.New(300, 30)
-    self.speedSamples = ESFN.RollingWindow.New(300, 15) -- stores distance per 15s bucket
-    self.speedTimeSamples = ESFN.RollingWindow.New(300, 15) -- stores moving seconds per 15s bucket
-    self.movingSpeedWelford = { n = 0, mean = 0, m2 = 0, bucketIdx = nil, bucketDist = 0, bucketTime = 0 }
+    self.jumpStream = ESFN.EventStream.New(300, 0)
+    self.speedSamples = ESFN.RollingWindow.New(300, 5) -- stores distance per 5s tick
+    self.speedTimeSamples = ESFN.RollingWindow.New(300, 5) -- stores moving seconds per 5s tick
+    self.movingSpeedHAC = { n = 0, sum = 0, sumSq = 0, sumLag1 = 0, sumLag2 = 0, prev1 = nil, prev2 = nil, bucketIdx = nil, bucketDist = 0, bucketTime = 0 }
+    self._speedCacheToken = {}
 
     -- Track Hearthstone casts (100% taint-free, no movement hooks)
     ESFN.EventBus:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED", function(unit, _, spellID)
@@ -58,47 +59,69 @@ function MovementEngine:Init()
 end
 
 function MovementEngine:ResetRolling()
-    if self.jumpWindow5m then self.jumpWindow5m:Reset() end
+    if self.jumpStream then self.jumpStream:Reset() end
     if self.speedSamples then self.speedSamples:Reset() end
     if self.speedTimeSamples then self.speedTimeSamples:Reset() end
-    self.movingSpeedWelford = { n = 0, mean = 0, m2 = 0, bucketIdx = nil, bucketDist = 0, bucketTime = 0 }
+    self.movingSpeedHAC = { n = 0, sum = 0, sumSq = 0, sumLag1 = 0, sumLag2 = 0, prev1 = nil, prev2 = nil, bucketIdx = nil, bucketDist = 0, bucketTime = 0 }
 end
 
 function MovementEngine:_FlushMovingSpeedBucket(currentIdx)
-    local w = self.movingSpeedWelford
-    if not w or not w.bucketIdx or w.bucketIdx == currentIdx then return end
-    if w.bucketTime >= 1.0 then
-        local avgSpd = w.bucketDist / w.bucketTime
-        w.n = w.n + 1
-        local delta = avgSpd - w.mean
-        w.mean = w.mean + delta / w.n
-        w.m2 = w.m2 + delta * (avgSpd - w.mean)
+    local h = self.movingSpeedHAC
+    if not h or not h.bucketIdx or h.bucketIdx == currentIdx then return end
+    if h.bucketTime >= 1.0 then
+        local avgSpd = h.bucketDist / h.bucketTime
+        h.n = h.n + 1
+        h.sum = h.sum + avgSpd
+        h.sumSq = h.sumSq + avgSpd * avgSpd
+        if h.prev1 ~= nil then h.sumLag1 = h.sumLag1 + avgSpd * h.prev1 end
+        if h.prev2 ~= nil then h.sumLag2 = h.sumLag2 + avgSpd * h.prev2 end
+        h.prev2 = h.prev1
+        h.prev1 = avgSpd
     end
-    w.bucketIdx = currentIdx
-    w.bucketDist = 0
-    w.bucketTime = 0
+    h.bucketIdx = currentIdx
+    h.bucketDist = 0
+    h.bucketTime = 0
+end
+
+-- Returns chronologically ordered 5s active moving speed samples (yds/s) for HAC & Inspector.
+function MovementEngine:GetMovingSpeedInspectSamples(now)
+    now = now or (GetTime and GetTime() or 0)
+    local curIdx = math.floor(now / 5)
+    self:_FlushMovingSpeedBucket(curIdx)
+    self.speedSamples:Prune(now)
+    self.speedTimeSamples:Prune(now)
+
+    local keys = {}
+    for idx, mvTime in pairs(self.speedTimeSamples.buckets) do
+        if idx < curIdx and mvTime >= 1.0 then
+            keys[#keys + 1] = idx
+        end
+    end
+    table.sort(keys)
+    local speeds = {}
+    for i = 1, #keys do
+        local idx = keys[i]
+        local mvTime = self.speedTimeSamples.buckets[idx] or 0
+        if mvTime >= 1.0 then
+            speeds[#speeds + 1] = (self.speedSamples.buckets[idx] or 0) / mvTime
+        end
+    end
+    return speeds
 end
 
 -- Returns a CI (in yds/s) for average speed while moving, aligned to the requested timeframe.
 function MovementEngine:GetAvgMovingSpeedCI(tf, ciLevel)
     ciLevel = ciLevel or (ESFN.ProfileManager and ESFN.ProfileManager:GetCILevel()) or 95
     local now = GetTime and GetTime() or 0
-    local curIdx = math.floor(now / 15)
+    local curIdx = math.floor(now / 5)
     self:_FlushMovingSpeedBucket(curIdx)
 
     if tf == "live" or tf == "rolling5m" or tf == "rolling15m" or tf == "rolling60m" then
-        self.speedSamples:Prune(now)
-        self.speedTimeSamples:Prune(now)
-        local speeds = {}
-        for idx, mvTime in pairs(self.speedTimeSamples.buckets) do
-            if idx < curIdx and mvTime >= 1.0 then
-                speeds[#speeds + 1] = (self.speedSamples.buckets[idx] or 0) / mvTime
-            end
-        end
-        return ESFN.StatsMath.RateCI(speeds, ciLevel, true)
+        local speeds = self:GetMovingSpeedInspectSamples(now)
+        return ESFN.StatsMath.HACRateCI(speeds, 5, ciLevel, true, self._speedCacheToken, "speed5m")
     elseif tf == "session" then
-        local w = self.movingSpeedWelford
-        return ESFN.StatsMath.WelfordRateCI(w.n, w.mean, w.m2, ciLevel, true)
+        local h = self.movingSpeedHAC
+        return ESFN.StatsMath.SessionHACRateCI(h.n, h.sum, h.sumSq, h.sumLag1, h.sumLag2, 5, ciLevel, true)
     else
         return { value = 0, low = 0, high = 0, margin = 0, std = 0, n = 0, level = ciLevel, ready = false, method = "unavailable" }
     end
@@ -130,15 +153,15 @@ function MovementEngine:Tick(dt)
             local now = GetTime and GetTime() or 0
             self.speedSamples:Add(dist, now)
             self.speedTimeSamples:Add(dt, now)
-            local curIdx = math.floor(now / 15)
-            local w = self.movingSpeedWelford
-            if not w.bucketIdx then
-                w.bucketIdx = curIdx
-            elseif curIdx ~= w.bucketIdx then
+            local curIdx = math.floor(now / 5)
+            local h = self.movingSpeedHAC
+            if not h.bucketIdx then
+                h.bucketIdx = curIdx
+            elseif curIdx ~= h.bucketIdx then
                 self:_FlushMovingSpeedBucket(curIdx)
             end
-            w.bucketDist = w.bucketDist + dist
-            w.bucketTime = w.bucketTime + dt
+            h.bucketDist = h.bucketDist + dist
+            h.bucketTime = h.bucketTime + dt
         end
     else
         self.speedSecret = true
@@ -155,7 +178,7 @@ function MovementEngine:Tick(dt)
     -- Taint-free jump detection via IsFalling() rising edge
     if isFalling and not self.wasFalling and not isFlying and not isSwimming and not isDead then
         ds:AddScalar("jumps", 1)
-        self.jumpWindow5m:Add(1)
+        self.jumpStream:Add(1)
         if ESFN.CombatEngine and ESFN.CombatEngine.RecordAction then
             ESFN.CombatEngine:RecordAction()
         end

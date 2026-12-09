@@ -4,8 +4,7 @@ local PvPEngine = {}
 ESFN.PvPEngine = PvPEngine
 
 function PvPEngine:Init()
-    self.honorWin15m = ESFN.RollingWindow.New(900, 60)
-    self.honorWin60m = ESFN.RollingWindow.New(3600, 120)
+    self.honorStream = ESFN.EventStream.New(3600, 1.5)
 
     -- Track Honor gains (enUS + ptBR)
     ESFN.EventBus:RegisterEvent("CHAT_MSG_COMBAT_HONOR_GAIN", function(msg)
@@ -16,8 +15,7 @@ function PvPEngine:Init()
             local n = tonumber(amt) or 0
             if n > 0 then
                 ESFN.DataStore:AddScalar("honorGained", n)
-                self.honorWin15m:Add(n)
-                self.honorWin60m:Add(n)
+                self.honorStream:Add(n)
             end
         end
     end)
@@ -54,6 +52,5 @@ function PvPEngine:Init()
 end
 
 function PvPEngine:ResetRolling()
-    if self.honorWin15m then self.honorWin15m:Reset() end
-    if self.honorWin60m then self.honorWin60m:Reset() end
+    if self.honorStream then self.honorStream:Reset() end
 end

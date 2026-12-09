@@ -362,6 +362,7 @@ function ESFN:HandleSlashCommand(raw)
     if cmd == "" or cmd == "help" then
         self:Print("Commands:")
         self:Print("  |cffffd100/esfn stats|r — Open the Nerd Dashboard")
+        self:Print("  |cffffd100/esfn inspect [metricId]|r — Open the Raw Data & CI Metric Inspector")
         self:Print("  |cffffd100/esfn config|r — Open Panel & Metric Customization")
         self:Print("  |cffffd100/esfn unlock|r / |cffffd100lock|r — Toggle HUD Edit Mode")
         self:Print("  |cffffd100/esfn ci [toggle|90|95|99]|r — Toggle or set Confidence Interval level")
@@ -371,6 +372,11 @@ function ESFN:HandleSlashCommand(raw)
         self:Print("  |cffffd100/esfn selftest|r — Run built-in statistical & serializer unit tests")
     elseif cmd == "stats" or cmd == "dashboard" then
         if self.Dashboard then self.Dashboard:Toggle() end
+    elseif cmd == "inspect" then
+        if self.MetricInspector then
+            local metricId = rest ~= "" and rest:match("^(%S+)") or nil
+            self.MetricInspector:Open(metricId)
+        end
     elseif cmd == "config" or cmd == "options" then
         if self.OptionsFrame then self.OptionsFrame:Toggle() end
     elseif cmd == "unlock" or cmd == "edit" then

@@ -95,6 +95,7 @@ if frame then
         if ESFN.SocialQuirkyEngine then ESFN.SocialQuirkyEngine:Init() end
         if ESFN.PanelManager then ESFN.PanelManager:Init() end
         if ESFN.Dashboard then ESFN.Dashboard:Init() end
+        if ESFN.MetricInspector then ESFN.MetricInspector:Init() end
         if ESFN.OptionsFrame then ESFN.OptionsFrame:Init() end
         initialized = true
         ESFN:Print(string.format(ESFN.L["LOADED_MSG"], ESFN.version))

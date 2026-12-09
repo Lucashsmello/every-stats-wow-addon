@@ -26,6 +26,18 @@ M:Register({
             { "/roll Channel Z", active.rollReady and F.ZScore(active.rollZ) or "n < 3" },
         }
     end,
+    inspect = function(tf)
+        local active = ESFN.LuckEngine:GetCompositeLuck(tf)
+        return {
+            formula = "Composite Z = Weighted combination of Crit Poisson-Binomial Z and /roll Uniform Z",
+            inputs = {
+                { label = "Tier", value = tostring(active.tier or "Warming Up") },
+                { label = "Composite Z-Score", value = active.ready and string.format("%s (%.1f%%ile)", F.ZScore(active.z), active.pct) or "Warming up" },
+                { label = "Crit Channel Z", value = active.critReady and F.ZScore(active.critZ) or "n < 5 (inactive)" },
+                { label = "/roll Channel Z", value = active.rollReady and F.ZScore(active.rollZ) or "n < 3 (inactive)" },
+            },
+        }
+    end,
 })
 
 M:Register({
@@ -54,6 +66,20 @@ M:Register({
         end
         return lines
     end,
+    inspect = M.MakeWilsonInspect({
+        kLabel = "Crits (k)",
+        nLabel = "Attempts (n)",
+        formula = "Observed Crit% = Crits / Attempts  (Wilson Score CI + Poisson-Binomial Z)",
+        getCounts = function(tf, b)
+            local z, pct, ready = ESFN.LuckMath.PoissonBinomialZ(b.critHits, b.critExpectedSum, b.critVarianceSum, b.critAttempts)
+            local expPct = (b.critAttempts or 0) > 0 and ((b.critExpectedSum or 0) / b.critAttempts * 100) or 0
+            return b.critHits or 0, b.critAttempts or 0, {
+                { label = "Expected Crits (sum p_i)", value = string.format("%.2f (%.2f%%)", b.critExpectedSum or 0, expPct) },
+                { label = "Poisson-Binomial Variance", value = string.format("%.2f", b.critVarianceSum or 0) },
+                { label = "Crit Z-Score", value = ready and string.format("%s (%.1f%%ile)", F.ZScore(z), pct) or "Warming up (n < 5)" },
+            }
+        end,
+    }),
 })
 
 M:Register({
@@ -115,6 +141,26 @@ M:Register({
         end
         return lines
     end,
+    inspect = function(tf, ciLevel)
+        local b = ESFN.DataStore:GetBucket(tf)
+        local n = b.rollCount or 0
+        local avgMax = (n > 0 and b.rollMaxSum and b.rollMaxSum > 0) and (b.rollMaxSum / n) or 100
+        local avg = n > 0 and (b.rollSum / n) or 0
+        local z, pct, ready = ESFN.LuckMath.UniformRollZ(b.rollSum, n, avgMax)
+        local ci = ESFN.StatsMath.RollMeanCI(avg, n, avgMax, ciLevel)
+        return {
+            formula = "Mean = rollSum / rollCount  (CI uses exact Discrete Uniform(1..M) variance (M^2 - 1)/12)",
+            inputs = {
+                { label = "Roll Count (n)", value = tostring(n) },
+                { label = "Roll Sum", value = tostring(b.rollSum or 0) },
+                { label = "Observed Mean vs Expected", value = string.format("%.2f vs %.1f", avg, (avgMax + 1) * 0.5) },
+                { label = "Average Roll Max (M)", value = string.format("%.1f", avgMax) },
+                { label = "Uniform Z-Score", value = ready and string.format("%s (%.1f%%ile)", F.ZScore(z), pct) or "Warming up (n < 3)" },
+            },
+            ci = ci,
+            fmtVal = function(v) return string.format("%.2f", v or 0) end,
+        }
+    end,
 })
 
 M:Register({
@@ -143,6 +189,17 @@ M:Register({
         end
         return lines
     end,
+    inspect = M.MakeWilsonInspect({
+        kLabel = "Avoided Attacks (k)",
+        nLabel = "Total Attempts (n)",
+        formula = "Avoidance% = (Miss + Dodge + Parry + Resist) / Attempts  (Wilson Score CI)",
+        getCounts = function(_, b)
+            local totalAvoid = (b.avoidMisses or 0) + (b.avoidDodges or 0) + (b.avoidParries or 0) + (b.avoidResists or 0)
+            return totalAvoid, b.avoidAttempts or 0, {
+                { label = "Miss / Dodge / Parry / Resist", value = string.format("%d / %d / %d / %d", b.avoidMisses or 0, b.avoidDodges or 0, b.avoidParries or 0, b.avoidResists or 0) },
+            }
+        end,
+    }),
 })
 
 M:Register({
@@ -200,16 +257,16 @@ M:Register({
         if rem <= 0 then return "Max", 0.65, 0.65, 0.65 end
         local rate, ci = ESFN.LevelingEconomyEngine:GetXPRateAndCI(tf)
         if rate <= 0 then return "0.0%", 0.65, 0.65, 0.65 end
-        local p1h = ESFN.ProbabilityMath.DingProbability(rem, rate, ci.std, 1.0, ci.bucketSeconds or 60)
+        local p1h = ESFN.ProbabilityMath.DingProbability(rem, rate, ci.std, 1.0, ci.bucketSeconds or 60, ci.hourlyStd)
         return F.Percent(p1h * 100, 1), 0.7, 0.55, 1.0
     end,
     tooltip = function(tf)
         local rem = (UnitXPMax and UnitXPMax("player") or 0) - (UnitXP and UnitXP("player") or 0)
         local rate, ci = ESFN.LevelingEconomyEngine:GetXPRateAndCI(tf)
         local bSec = ci.bucketSeconds or 60
-        local p30 = ESFN.ProbabilityMath.DingProbability(rem, rate, ci.std, 0.5, bSec)
-        local p60 = ESFN.ProbabilityMath.DingProbability(rem, rate, ci.std, 1.0, bSec)
-        local p120 = ESFN.ProbabilityMath.DingProbability(rem, rate, ci.std, 2.0, bSec)
+        local p30 = ESFN.ProbabilityMath.DingProbability(rem, rate, ci.std, 0.5, bSec, ci.hourlyStd)
+        local p60 = ESFN.ProbabilityMath.DingProbability(rem, rate, ci.std, 1.0, bSec, ci.hourlyStd)
+        local p120 = ESFN.ProbabilityMath.DingProbability(rem, rate, ci.std, 2.0, bSec, ci.hourlyStd)
         return {
             { "Ding within 30 min", F.Percent(p30 * 100, 1) },
             { "Ding within 1 hour", F.Percent(p60 * 100, 1) },

@@ -75,6 +75,32 @@ M:Register({
         end
         return lines
     end,
+    inspect = function(tf, ciLevel)
+        local b = ESFN.DataStore:GetBucket(tf)
+        local me = ESFN.MovementEngine
+        local avgYps = (b.timeMoving and b.timeMoving > 0) and (b.distanceYards / b.timeMoving) or 0
+        local avgPct = (avgYps / 7.0) * 100
+        local ci = me:GetAvgMovingSpeedCI(tf, ciLevel)
+        local speedSamples = me:GetMovingSpeedInspectSamples()
+        if tf == "alltime" or tf == "account" then
+            ci = me:GetAvgMovingSpeedCI("rolling5m", ciLevel)
+        end
+        return {
+            formula = "Avg Speed = (Distance Yards / Time Moving) / 7.0 yds/s × 100%  (5s Fine-Tick HAC / Block BCa)",
+            inputs = {
+                { label = "Distance (" .. tf .. ")", value = F.ShortNumber(b.distanceYards or 0, 1) .. " yds" },
+                { label = "Time Moving (" .. tf .. ")", value = F.Duration(b.timeMoving or 0) },
+                { label = "Avg Speed", value = string.format("%.1f%% (%.2f yds/s)", avgPct, avgYps) },
+            },
+            samples = speedSamples and #speedSamples > 0 and {
+                label = "5m Rolling 5s Active Speed Samples",
+                values = speedSamples,
+                fmtVal = function(v) return string.format("%.0f%%", ((v or 0) / 7.0) * 100) end,
+            } or nil,
+            ci = ci,
+            fmtVal = function(v) return string.format("%.0f%%", ((v or 0) / 7.0) * 100) end,
+        }
+    end,
 })
 
 M:Register({
@@ -118,35 +144,48 @@ M:Register({
     id = "move.jumps", name = "Jumps & Jumps/Min", shortLabel = "Jumps", category = CAT, defaultTimeframe = "session", supportsCI = true,
     format = function(tf, showCI, ciLevel)
         local b = ESFN.DataStore:GetBucket(tf)
+        local me = ESFN.MovementEngine
         local jpm
         if tf == "live" or tf == "rolling5m" or tf == "rolling15m" or tf == "rolling60m" then
-            jpm = ESFN.MovementEngine.jumpWindow5m:GetRate(60)
-            local ci = ESFN.StatsMath.RateCI(ESFN.MovementEngine.jumpWindow5m:GetBucketRates(60), ciLevel, true)
-            return F.WithRateCI(jpm, ci, showCI, "/m", 1), 1.0, 0.9, 0.4
+            jpm = me.jumpStream:GetRate(60)
+            local ci = me.jumpStream:GetRateCI(60, ciLevel, true)
+            return F.WithRateCI(jpm, ci, showCI, "/m", 1), 1.0, 0.9, 0.4, jpm
         elseif tf == "session" then
             local elapsedMin = (b.elapsed or 0) / 60
             jpm = (elapsedMin > 0) and ((b.jumps or 0) / elapsedMin) or 0
-            local ci = ESFN.MovementEngine.jumpWindow5m:GetSessionRateCI(60, ciLevel, true)
-            return string.format("%s (%s)", F.ShortNumber(b.jumps or 0, 0), F.WithRateCI(jpm, ci, showCI, "/m", 1)), 1.0, 0.9, 0.4
+            local ci = me.jumpStream:GetSessionRateCI(60, ciLevel, true)
+            return string.format("%s (%s)", F.ShortNumber(b.jumps or 0, 0), F.WithRateCI(jpm, ci, showCI, "/m", 1)), 1.0, 0.9, 0.4, jpm
         end
         local elapsedMin = (b.elapsed or 0) / 60
         jpm = (elapsedMin > 0) and ((b.jumps or 0) / elapsedMin) or 0
-        return string.format("%s (%.1f/m)", F.ShortNumber(b.jumps or 0, 0), jpm), 1.0, 0.9, 0.4
+        return string.format("%s (%.1f/m)", F.ShortNumber(b.jumps or 0, 0), jpm), 1.0, 0.9, 0.4, jpm
     end,
     tooltip = function(tf, _, ciLevel)
         local b = ESFN.DataStore:GetBucket(tf)
         local me = ESFN.MovementEngine
-        local ci = (tf == "session") and me.jumpWindow5m:GetSessionRateCI(60, ciLevel, true) or ESFN.StatsMath.RateCI(me.jumpWindow5m:GetBucketRates(60), ciLevel, true)
+        local ci = (tf == "session") and me.jumpStream:GetSessionRateCI(60, ciLevel, true) or me.jumpStream:GetRateCI(60, ciLevel, true)
         local prefix = (tf == "alltime" or tf == "account") and "5m Rolling" or nil
         local lines = {
             { "Total Jumps (" .. tf .. ")", tostring(b.jumps or 0) },
-            { "5m Rolling Jumps/min", string.format("%.1f/m", me.jumpWindow5m:GetRate(60)) },
+            { "5m Rolling Jumps/min", string.format("%.1f/m", me.jumpStream:GetRate(60)) },
         }
         if ci and ci.ready then
             lines[#lines + 1] = { F.CIMethodLabel(ci, prefix), string.format("[%s – %s]/m", F.ShortNumber(ci.low, 1), F.ShortNumber(ci.high, 1)) }
         end
         return lines
     end,
+    inspect = M.MakeEventInspect({
+        unitSeconds = 60,
+        unitLabel = "/m",
+        formula = "Jumps/min = Total Jumps / Elapsed Minutes  (Uncoalesced EventStream Renewal)",
+        getStream = function() return ESFN.MovementEngine.jumpStream end,
+        getInputs = function(tf, b)
+            return {
+                { label = "Total Jumps (" .. tf .. ")", value = tostring(b.jumps or 0) },
+                { label = "Elapsed Time (" .. tf .. ")", value = F.Duration(b.elapsed or 0) },
+            }
+        end,
+    }),
 })
 
 M:Register({

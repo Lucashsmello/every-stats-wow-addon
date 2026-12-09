@@ -251,6 +251,154 @@ function SelfTest:RunAll()
         db.lastBackup = origBackup
     end
 
+    -- 11. Metric Inspection & CI Diagnostics
+    local pDiag = SM.ParametricRateCI({ 100, 200, 300, 400 }, 95, true)
+    check("ParametricRateCI exposes se/tCrit/df", pDiag.ready and pDiag.se and pDiag.se > 0 and pDiag.tCrit and pDiag.df == 3)
+    local wDiag = SM.WilsonCI(25, 100, 95)
+    check("WilsonCI exposes k/z/center/half", wDiag.ready and wDiag.k == 25 and wDiag.z and wDiag.center and wDiag.half)
+
+    local rwDiagWin = ESFN.RollingWindow.New(120, 30)
+    rwDiagWin:Add(300, 0)
+    rwDiagWin:Add(600, 30)
+    rwDiagWin:Add(900, 60)
+    local snap = rwDiagWin:GetInspectData(1, 95)
+    check("RollingWindow:GetInspectData returns buckets and Welford", snap and type(snap.bucketRates) == "table" and #snap.bucketRates >= 2 and snap.sessionWelford ~= nil)
+
+    if ESFN.Metrics and ESFN.Metrics.Inspect then
+        local inspDps = ESFN.Metrics:Inspect("combat.dps", "live", 95)
+        check("Registry:Inspect(combat.dps) returns formula & inputs", inspDps and inspDps.formula ~= nil and type(inspDps.inputs) == "table" and #inspDps.inputs > 0)
+        local inspCrit = ESFN.Metrics:Inspect("luck.crit", "session", 95)
+        check("Registry:Inspect(luck.crit) returns CI steps", inspCrit and inspCrit.ciSteps ~= nil and #inspCrit.ciSteps >= 2)
+        local inspGen = ESFN.Metrics:Inspect("combat.overkill", "session", 95)
+        check("Registry:Inspect generic fallback works", inspGen and inspGen.isGenericFallback == true and type(inspGen.inputs) == "table")
+        if ESFN.MetricInspector and ESFN.MetricInspector.FormatPlainText then
+            local plain = ESFN.MetricInspector:FormatPlainText(inspDps)
+            check("MetricInspector:FormatPlainText strips colors", type(plain) == "string" and #plain > 20 and not plain:find("|c"))
+        end
+    end
+
+    -- 12. Hybrid EventStream, Renewal Delta/BCa, Compound-Poisson, Newey-West HAC & Block Bootstrap
+    if ESFN.EventStream then
+        -- Multi-horizon single stream (5m / 15m / 60m)
+        local es = ESFN.EventStream.New(3600, 1.5)
+        es:Add(100, 100)   -- 3500s ago at now=3600 (only in 60m)
+        es:Add(200, 2900)  -- 700s ago (in 15m & 60m)
+        es:Add(300, 3500)  -- 100s ago (in 5m, 15m & 60m)
+        check("EventStream 5m total == 300", es:GetTotal(300, 3600) == 300)
+        check("EventStream 15m total == 500", es:GetTotal(900, 3600) == 500)
+        check("EventStream 60m total == 600", es:GetTotal(3600, 3600) == 600)
+
+        -- Micro-burst coalescing (1.5s merges AoE kills into 1 burst while preserving raw total)
+        local esAoe = ESFN.EventStream.New(900, 1.5)
+        esAoe:Add(1, 10.0)
+        esAoe:Add(1, 10.2)
+        esAoe:Add(1, 10.4)
+        esAoe:Add(1, 10.6)
+        esAoe:Add(1, 10.8)
+        local _, fbAoe, _, rawCntAoe, burstCntAoe = esAoe:GetRenewalPairs(900, 12.0)
+        check("EventStream 1.5s coalesces 5 AoE kills into 1 burst", rawCntAoe == 5 and burstCntAoe == 1 and esAoe:GetTotal(900, 12.0) == 5 and fbAoe[1] == 5)
+
+        local esRaw = ESFN.EventStream.New(900, 0)
+        for i = 1, 5 do esRaw:Add(1, 10 + i * 0.5) end
+        local _, _, _, rawCnt0, burstCnt0 = esRaw:GetRenewalPairs(900, 14)
+        check("EventStream 0s keeps 5 bursts separate", rawCnt0 == 5 and burstCnt0 == 5)
+
+        -- Live trailing idle gap right-censoring
+        local esIdle = ESFN.EventStream.New(900, 1.5)
+        esIdle:Add(100, 100)
+        esIdle:Add(100, 115)
+        esIdle:Add(100, 130)
+        esIdle:Add(100, 145)
+        local ciActive = esIdle:GetRateCI(3600, 95, true, 900, 150) -- tailGap = 5s <= meanDt (15s)
+        local ciAfterIdle = esIdle:GetRateCI(3600, 95, true, 900, 265) -- tailGap = 120s >> 15s
+        check("EventStream active steady cadence has tight CI", ciActive.ready and approxEqual(ciActive.value, 24000, 1) and ciActive.se < 1)
+        check("EventStream overdue idle gap lowers mean & widens CI", ciAfterIdle.ready and ciAfterIdle.value < ciActive.value and ciAfterIdle.se > 1000)
+
+        -- O(1) Session Bivariate Welford matches batch RenewalDeltaCI
+        local esSess = ESFN.EventStream.New(3600, 1.5)
+        local tCursor = 100
+        local testPairs = { { dt = 10, val = 100 }, { dt = 20, val = 180 }, { dt = 15, val = 160 }, { dt = 25, val = 240 } }
+        esSess:Add(50, tCursor) -- anchor burst
+        for i = 1, #testPairs do
+            tCursor = tCursor + testPairs[i].dt
+            esSess:Add(testPairs[i].val, tCursor)
+        end
+        local sessRenCI = esSess:GetSessionRateCI(3600, 95, true, tCursor + 2) -- closes all bursts, tailGap=2s not overdue
+        local batchRenCI = SM.RenewalDeltaCI(testPairs, 3600, 95, true)
+        check("Session Bivariate Welford matches batch RenewalDeltaCI", sessRenCI.ready and sessRenCI.method == "session_renewal_delta" and approxEqual(sessRenCI.value, batchRenCI.value, 1e-3) and approxEqual(sessRenCI.se, batchRenCI.se, 1e-3))
+
+        -- 12-bar sparkline binning
+        local spk = esSess:GetSparklineBins(3600, 12, 300, tCursor + 2)
+        check("EventStream GetSparklineBins returns 12 bars", #spk == 12)
+    end
+
+    -- Renewal covariance cancellation & sparse Compound-Poisson fallback
+    local covPairs = { { dt = 10, val = 100 }, { dt = 20, val = 200 }, { dt = 30, val = 300 }, { dt = 40, val = 400 } }
+    local covCI = SM.RenewalDeltaCI(covPairs, 3600, 95, true)
+    check("RenewalDeltaCI positive covariance cancels rate variance", covCI.ready and approxEqual(covCI.value, 36000, 1) and covCI.se < 1e-3)
+
+    local burstyPairs = { { dt = 2, val = 100 }, { dt = 28, val = 100 }, { dt = 2, val = 100 }, { dt = 28, val = 100 } }
+    local burstyCI = SM.RenewalDeltaCI(burstyPairs, 3600, 95, true)
+    check("RenewalDeltaCI widens for bursty inter-arrival intervals", burstyCI.ready and burstyCI.se > 5000)
+
+    local sparseCI = SM.RenewalDeltaCI({ { dt = 15, val = 100 } }, 3600, 95, true, { 100, 100 }, 30)
+    check("RenewalDeltaCI falls back to Compound Poisson for n=2", sparseCI.ready and sparseCI.method == "compound_poisson" and sparseCI.se > 0)
+
+    -- Renewal Pairs BCa Bootstrap (n >= 8) and small-n fallback
+    local bootPairs = {
+        { dt = 10, val = 110 }, { dt = 14, val = 130 }, { dt = 9, val = 95 }, { dt = 18, val = 160 },
+        { dt = 12, val = 120 }, { dt = 20, val = 190 }, { dt = 11, val = 105 }, { dt = 15, val = 150 },
+    }
+    local rBootCI = SM.RenewalBootstrapRateCI(bootPairs, 3600, 95, true, 300)
+    check("RenewalBootstrapRateCI uses renewal_bootstrap_bca for n>=8", rBootCI.ready and rBootCI.method == "renewal_bootstrap_bca" and rBootCI.low < rBootCI.value and rBootCI.high > rBootCI.value)
+    local rBootSmall = SM.RenewalBootstrapRateCI({ bootPairs[1], bootPairs[2], bootPairs[3], bootPairs[4] }, 3600, 95, true, 300)
+    check("RenewalBootstrapRateCI falls back to renewal_delta_fallback for n<8", rBootSmall.ready and rBootSmall.method == "renewal_delta_fallback")
+
+    -- Newey-West HAC: positive autocorrelation widens CI (VIF > 1), negative alternation tightens CI (VIF < 1)
+    local posCorr = { 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 34, 36, 38, 40 }
+    local hacPos = SM.HACParametricRateCI(posCorr, 5, 95, true)
+    local iidPos = SM.ParametricRateCI(posCorr, 95, true)
+    check("HAC widens positively autocorrelated series (VIF > 1.2)", hacPos.ready and hacPos.method == "hac_t" and hacPos.vif > 1.2 and hacPos.se > iidPos.se)
+
+    local altCast = { 0, 0, 300, 0, 0, 300, 0, 0, 300, 0, 0, 300, 0, 0, 300, 0, 0, 300 }
+    local hacAlt = SM.HACParametricRateCI(altCast, 1, 95, true)
+    check("HAC tightens negatively autocorrelated spell-cast series (VIF < 1)", hacAlt.ready and hacAlt.vif < 1.0)
+
+    -- Circular Block BCa Bootstrap (prefix-sum accelerated)
+    local blkBoot = SM.BlockBootstrapRateCI(posCorr, 5, 95, true, 300)
+    check("BlockBootstrapRateCI uses block_bootstrap_bca with blockLen>=2", blkBoot.ready and blkBoot.method == "block_bootstrap_bca" and blkBoot.blockLen >= 2 and blkBoot.low < blkBoot.value and blkBoot.high > blkBoot.value)
+
+    -- Bucket-invariant DingProbability using hourlyStd
+    local pDingH1 = PM.DingProbability(8000, 10000, 99999, 1.0, 60, 1000)
+    local pDingH2 = PM.DingProbability(8000, 10000, 1, 1.0, 3600, 1000)
+    check("DingProbability hourlyStd is bucket-size invariant", approxEqual(pDingH1, pDingH2, 1e-6) and pDingH1 > 0.95)
+
+    -- CombatEngine per-fight Session Renewal CI aligns with combatTime (not wall-clock idle time)
+    if ESFN.CombatEngine and ESFN.CombatEngine.RecordFightSample and ESFN.CombatEngine.GetSessionCombatCI then
+        local origRenew = ESFN.CombatEngine.sessionFightRenewal
+        ESFN.CombatEngine.sessionFightRenewal = {
+            dps = { n = 0, meanX = 0, meanT = 0, m2X = 0, m2T = 0, coM2XT = 0, sumX = 0, sumX2 = 0, totalT = 0 },
+            hps = { n = 0, meanX = 0, meanT = 0, m2X = 0, m2T = 0, coM2XT = 0, sumX = 0, sumX2 = 0, totalT = 0 },
+            dtps = { n = 0, meanX = 0, meanT = 0, m2X = 0, m2T = 0, coM2XT = 0, sumX = 0, sumX2 = 0, totalT = 0 },
+        }
+        ESFN.CombatEngine:RecordFightSample("dps", 10, 1000)
+        ESFN.CombatEngine:RecordFightSample("dps", 20, 2200)
+        ESFN.CombatEngine:RecordFightSample("dps", 15, 1350)
+        local fci = ESFN.CombatEngine:GetSessionCombatCI("dps", 95)
+        check("CombatEngine session fight Renewal CI centers on damage/combatTime", fci.ready and fci.method == "session_renewal_delta" and approxEqual(fci.value, 4550 / 45, 0.1))
+        ESFN.CombatEngine.sessionFightRenewal = origRenew
+    end
+
+    -- MetricInspector sanity on new EventStream, FineTick, and fixed move.speed_avg metrics
+    if ESFN.Metrics and ESFN.Metrics.Inspect then
+        local inspXp = ESFN.Metrics:Inspect("xp.per_hour", "rolling15m", 95)
+        check("Registry:Inspect(xp.per_hour) works on EventStream", inspXp and inspXp.formula and #inspXp.inputs > 0)
+        local inspGold = ESFN.Metrics:Inspect("econ.gold_per_hour", "rolling5m", 95)
+        check("Registry:Inspect(econ.gold_per_hour) works on 5s FineTick", inspGold and inspGold.formula and #inspGold.inputs > 0)
+        local inspSpd = ESFN.Metrics:Inspect("move.speed_avg", "rolling5m", 95)
+        check("Registry:Inspect(move.speed_avg) works without errors", inspSpd and inspSpd.formula and #inspSpd.inputs > 0)
+    end
+
     local summary = string.format("SelfTest complete: |cff00ff00%d passed|r, |cffff4444%d failed|r.", passed, failed)
     if ESFN.Print then ESFN:Print(summary) else print(summary) end
     for i = 1, #failures do

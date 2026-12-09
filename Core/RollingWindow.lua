@@ -1,9 +1,8 @@
 local _, ESFN = ...
 ESFN = ESFN or {}
 
--- Pure-Lua time-bucketed rolling window with O(1) session Welford accumulator.
--- Stores fixed-duration buckets (e.g., 60s buckets over a 15m window, or 5s buckets over 30s)
--- so we can compute BOTH accurate rolling rates/CIs AND true session-wide Student's t CIs.
+-- Pure-Lua fine-tick time-bucketed rolling window with multi-horizon sub-window queries,
+-- 12-bar timeframe-aware sparkline binning, O(1) session Welford, and O(1) lag-2 Session HAC.
 local RollingWindow = {}
 RollingWindow.__index = RollingWindow
 ESFN.RollingWindow = RollingWindow
@@ -33,14 +32,60 @@ local function welfordPushZeros(w, k)
     w.n = newN
 end
 
-function RollingWindow.New(windowSeconds, bucketSeconds)
+-- Online lag-2 Session HAC block accumulator (exact O(1) memory)
+local function newSessionHAC(blockSeconds)
+    return {
+        blockSeconds = blockSeconds,
+        n = 0,
+        sum = 0,
+        sumSq = 0,
+        sumLag1 = 0,
+        sumLag2 = 0,
+        prev1 = nil,
+        prev2 = nil,
+        nextBlockIdx = nil,
+    }
+end
+
+local function sessionHACPush(h, x)
+    h.n = h.n + 1
+    h.sum = h.sum + x
+    h.sumSq = h.sumSq + x * x
+    if h.prev1 ~= nil then
+        h.sumLag1 = h.sumLag1 + x * h.prev1
+    end
+    if h.prev2 ~= nil then
+        h.sumLag2 = h.sumLag2 + x * h.prev2
+    end
+    h.prev2 = h.prev1
+    h.prev1 = x
+end
+
+local function sessionHACPushZeros(h, k)
+    if k <= 0 then return end
+    -- Push at most 2 explicit zeros to clear prev1/prev2, then bulk-add remaining zeros in O(1)
+    local step = math.min(k, 2)
+    for _ = 1, step do
+        sessionHACPush(h, 0)
+    end
+    local rem = k - step
+    if rem > 0 then
+        h.n = h.n + rem
+    end
+end
+
+function RollingWindow.New(windowSeconds, bucketSeconds, sessionBlockSeconds)
     local self = setmetatable({}, RollingWindow)
     self.windowSeconds = windowSeconds or 300
     self.bucketSeconds = bucketSeconds or 30
+    self.sessionBlockSeconds = sessionBlockSeconds or (self.bucketSeconds < 30 and 30 or self.bucketSeconds)
     self.maxBuckets = math.max(2, math.ceil(self.windowSeconds / self.bucketSeconds))
     self.buckets = {} -- keyed by bucketIndex = math.floor(now / bucketSeconds)
     self.firstEventTime = nil
     self.sessionWelford = { n = 0, mean = 0, m2 = 0, nextCloseIdx = nil }
+    self.sessionHAC = newSessionHAC(self.sessionBlockSeconds)
+    self._hacBlocks = {}
+    self._cacheToken = {}
     return self
 end
 
@@ -48,62 +93,97 @@ function RollingWindow:Reset()
     self.buckets = {}
     self.firstEventTime = nil
     self.sessionWelford = { n = 0, mean = 0, m2 = 0, nextCloseIdx = nil }
+    self.sessionHAC = newSessionHAC(self.sessionBlockSeconds)
+    self._hacBlocks = {}
+    self._cacheToken = {}
 end
 
 function RollingWindow:GetBucketSeconds()
     return self.bucketSeconds
 end
 
--- Folds all completed buckets strictly before currentIdx into O(1) sessionWelford.
--- Skips the very first bucket if firstEventTime occurred past its midpoint (partial start bucket).
+-- Folds all completed buckets strictly before currentIdx into O(1) sessionWelford
+-- and completed sessionBlockSeconds blocks into O(1) sessionHAC.
 function RollingWindow:FlushSessionWelford(now)
     now = now or (GetTime and GetTime() or 0)
     local w = self.sessionWelford
     if not self.firstEventTime or not w.nextCloseIdx then return end
     local currentIdx = math.floor(now / self.bucketSeconds)
     local closeTo = currentIdx - 1
-    if closeTo < w.nextCloseIdx then return end
+    if closeTo >= w.nextCloseIdx then
+        local nonZero = {}
+        for idx in pairs(self.buckets) do
+            if idx >= w.nextCloseIdx and idx <= closeTo then
+                nonZero[#nonZero + 1] = idx
+            end
+        end
+        table.sort(nonZero)
 
-    -- Collect any non-zero bucket keys in [nextCloseIdx, closeTo] and sort them
-    local nonZero = {}
-    for idx in pairs(self.buckets) do
-        if idx >= w.nextCloseIdx and idx <= closeTo then
-            nonZero[#nonZero + 1] = idx
+        local cursor = w.nextCloseIdx
+        for i = 1, #nonZero do
+            local idx = nonZero[i]
+            if idx > cursor then
+                welfordPushZeros(w, idx - cursor)
+            end
+            welfordPush(w, self.buckets[idx] or 0)
+            cursor = idx + 1
+        end
+        if closeTo >= cursor then
+            welfordPushZeros(w, closeTo - cursor + 1)
+        end
+        w.nextCloseIdx = closeTo + 1
+    end
+
+    -- Flush closed sessionHAC blocks (e.g. 30s blocks for 5s fine-tick streams)
+    local h = self.sessionHAC
+    if h and h.nextBlockIdx then
+        local curBlock = math.floor(now / h.blockSeconds)
+        local closeBlockTo = curBlock - 1
+        if closeBlockTo >= h.nextBlockIdx then
+            local nz = {}
+            for bIdx in pairs(self._hacBlocks) do
+                if bIdx >= h.nextBlockIdx and bIdx <= closeBlockTo then
+                    nz[#nz + 1] = bIdx
+                end
+            end
+            table.sort(nz)
+            local cursor = h.nextBlockIdx
+            for i = 1, #nz do
+                local bIdx = nz[i]
+                if bIdx > cursor then
+                    sessionHACPushZeros(h, bIdx - cursor)
+                end
+                sessionHACPush(h, self._hacBlocks[bIdx] or 0)
+                self._hacBlocks[bIdx] = nil
+                cursor = bIdx + 1
+            end
+            if closeBlockTo >= cursor then
+                sessionHACPushZeros(h, closeBlockTo - cursor + 1)
+            end
+            h.nextBlockIdx = closeBlockTo + 1
         end
     end
-    table.sort(nonZero)
-
-    local cursor = w.nextCloseIdx
-    for i = 1, #nonZero do
-        local idx = nonZero[i]
-        if idx > cursor then
-            welfordPushZeros(w, idx - cursor)
-        end
-        welfordPush(w, self.buckets[idx] or 0)
-        cursor = idx + 1
-    end
-    if closeTo >= cursor then
-        welfordPushZeros(w, closeTo - cursor + 1)
-    end
-    w.nextCloseIdx = closeTo + 1
 end
 
 function RollingWindow:Add(value, now)
     now = now or (GetTime and GetTime() or 0)
     local idx = math.floor(now / self.bucketSeconds)
+    local h = self.sessionHAC
+    local bIdx = math.floor(now / h.blockSeconds)
     if not self.firstEventTime then
         self.firstEventTime = now
         local remainingFrac = ((idx + 1) * self.bucketSeconds - now) / self.bucketSeconds
-        -- Exclude partial first bucket from session Welford if less than 50% of it remained
         self.sessionWelford.nextCloseIdx = (remainingFrac < 0.5) and (idx + 1) or idx
+        local bRemFrac = ((bIdx + 1) * h.blockSeconds - now) / h.blockSeconds
+        h.nextBlockIdx = (bRemFrac < 0.5) and (bIdx + 1) or bIdx
     end
     self.buckets[idx] = (self.buckets[idx] or 0) + (value or 0)
+    self._hacBlocks[bIdx] = (self._hacBlocks[bIdx] or 0) + (value or 0)
     self:Prune(now)
 end
 
 function RollingWindow:Prune(now)
     now = now or (GetTime and GetTime() or 0)
-    -- Always flush completed buckets into session Welford before pruning them out of the rolling window
     self:FlushSessionWelford(now)
     local currentIdx = math.floor(now / self.bucketSeconds)
     local minIdx = currentIdx - self.maxBuckets + 1
@@ -114,38 +194,50 @@ function RollingWindow:Prune(now)
     end
 end
 
-function RollingWindow:GetTotal(now)
+function RollingWindow:GetTotal(now, subWindowSeconds)
     now = now or (GetTime and GetTime() or 0)
     self:Prune(now)
     local sum = 0
-    for _, v in pairs(self.buckets) do
-        sum = sum + v
+    if not subWindowSeconds or subWindowSeconds >= self.windowSeconds then
+        for _, v in pairs(self.buckets) do
+            sum = sum + v
+        end
+        return sum
+    end
+    local currentIdx = math.floor(now / self.bucketSeconds)
+    local subBuckets = math.max(1, math.ceil(subWindowSeconds / self.bucketSeconds))
+    local minIdx = currentIdx - subBuckets + 1
+    for idx, v in pairs(self.buckets) do
+        if idx >= minIdx and idx <= currentIdx then
+            sum = sum + v
+        end
     end
     return sum
 end
 
-function RollingWindow:GetElapsed(now)
+function RollingWindow:GetElapsed(now, subWindowSeconds)
     now = now or (GetTime and GetTime() or 0)
     if not self.firstEventTime then return 0 end
+    local win = subWindowSeconds or self.windowSeconds
     local elapsed = now - self.firstEventTime
     if elapsed < 1 then elapsed = 1 end
-    if elapsed > self.windowSeconds then elapsed = self.windowSeconds end
+    if elapsed > win then elapsed = win end
     return elapsed
 end
 
 -- Returns rate per unitSeconds (e.g., 3600 for per-hour, 60 for per-minute, 1 for per-second)
-function RollingWindow:GetRate(unitSeconds, now)
+function RollingWindow:GetRate(unitSeconds, now, subWindowSeconds)
     unitSeconds = unitSeconds or 3600
     now = now or (GetTime and GetTime() or 0)
-    local total = self:GetTotal(now)
-    local elapsed = self:GetElapsed(now)
+    local total = self:GetTotal(now, subWindowSeconds)
+    local elapsed = self:GetElapsed(now, subWindowSeconds)
     if elapsed <= 0 or total == 0 then return 0 end
     return (total / elapsed) * unitSeconds
 end
 
--- Returns an array of per-bucket rates (scaled to unitSeconds) across complete/majority buckets in window.
+-- Returns an array of per-bucket rates (scaled to unitSeconds) across complete/majority buckets in subWindowSeconds.
 -- Excludes partial boundary buckets (<50% covered) at BOTH start and end when other buckets exist.
-function RollingWindow:GetBucketRates(unitSeconds, now)
+function RollingWindow:GetBucketRates(unitSeconds, now, subWindowSeconds)
     unitSeconds = unitSeconds or 3600
     now = now or (GetTime and GetTime() or 0)
     self:Prune(now)
@@ -156,9 +248,11 @@ function RollingWindow:GetBucketRates(unitSeconds, now)
         return rates
     end
 
+    local win = subWindowSeconds or self.windowSeconds
+    local subMaxBuckets = math.max(2, math.ceil(win / self.bucketSeconds))
     local currentIdx = math.floor(now / self.bucketSeconds)
     local firstIdx = math.floor(self.firstEventTime / self.bucketSeconds)
-    local startIdx = math.max(firstIdx, currentIdx - self.maxBuckets + 1)
+    local startIdx = math.max(firstIdx, currentIdx - subMaxBuckets + 1)
 
     -- Exclude the currently-in-progress end bucket if <50% elapsed and we have earlier buckets
     local fracElapsed = (now - currentIdx * self.bucketSeconds) / self.bucketSeconds
@@ -187,6 +281,16 @@ function RollingWindow:GetBucketRates(unitSeconds, now)
     return rates
 end
 
+-- Returns an autocorrelation-aware Newey-West HAC (or Circular Block BCa Bootstrap) CI over subWindowSeconds.
+function RollingWindow:GetHACRateCI(unitSeconds, level, clampMinZero, subWindowSeconds, now)
+    unitSeconds = unitSeconds or 3600
+    now = now or (GetTime and GetTime() or 0)
+    local rates = self:GetBucketRates(unitSeconds, now, subWindowSeconds)
+    local ci = ESFN.StatsMath.HACRateCI(rates, self.bucketSeconds, level, clampMinZero, self._cacheToken, subWindowSeconds or self.windowSeconds)
+    ci.bucketSeconds = self.bucketSeconds
+    return ci
+end
+
 -- Returns a true session-wide Student's t CI from the O(1) Welford accumulator of all completed buckets.
 function RollingWindow:GetSessionRateCI(unitSeconds, level, clampMinZero, now)
     unitSeconds = unitSeconds or 3600
@@ -196,7 +300,91 @@ function RollingWindow:GetSessionRateCI(unitSeconds, level, clampMinZero, now)
     local scale = unitSeconds / self.bucketSeconds
     local ci = ESFN.StatsMath.WelfordRateCI(w.n, w.mean * scale, w.m2 * scale * scale, level, clampMinZero)
     ci.bucketSeconds = self.bucketSeconds
+    if ci.se and w.n and w.n > 0 then
+        ci.hourlyStd = ci.se * math.sqrt((w.n * self.bucketSeconds) / 3600)
+    end
     return ci
+end
+
+-- Returns an O(1) session-wide Newey-West HAC CI from completed sessionBlockSeconds blocks.
+function RollingWindow:GetSessionHACRateCI(unitSeconds, level, clampMinZero, now)
+    unitSeconds = unitSeconds or 3600
+    now = now or (GetTime and GetTime() or 0)
+    self:FlushSessionWelford(now)
+    local h = self.sessionHAC
+    local scale = unitSeconds / h.blockSeconds
+    local ci = ESFN.StatsMath.SessionHACRateCI(h.n, h.sum * scale, h.sumSq * scale * scale, h.sumLag1 * scale * scale, h.sumLag2 * scale * scale, h.blockSeconds, level, clampMinZero)
+    ci.bucketSeconds = h.blockSeconds
+    return ci
+end
+
+-- Aggregates fine ticks into numBars evenly spaced rate bins across subWindowSeconds for sparklines.
+function RollingWindow:GetSparklineBins(unitSeconds, numBars, subWindowSeconds, now)
+    unitSeconds = unitSeconds or 3600
+    numBars = numBars or 12
+    now = now or (GetTime and GetTime() or 0)
+    local rates = self:GetBucketRates(unitSeconds, now, subWindowSeconds)
+    local n = #rates
+    self._sparkScratch = self._sparkScratch or {}
+    local out = self._sparkScratch
+    if n <= numBars then
+        for i = 1, n do out[i] = rates[i] end
+        for i = #out, n + 1, -1 do out[i] = nil end
+        return out
+    end
+    for b = 1, numBars do
+        local sIdx = math.floor((b - 1) * n / numBars) + 1
+        local eIdx = math.floor(b * n / numBars)
+        if eIdx < sIdx then eIdx = sIdx end
+        local sum = 0
+        for j = sIdx, eIdx do
+            sum = sum + (rates[j] or 0)
+        end
+        out[b] = sum / (eIdx - sIdx + 1)
+    end
+    for i = #out, numBars + 1, -1 do out[i] = nil end
+    return out
+end
+
+-- Returns a structured snapshot of rolling buckets and session state for metric inspection.
+function RollingWindow:GetInspectData(unitSeconds, now, subWindowSeconds)
+    unitSeconds = unitSeconds or 3600
+    now = now or (GetTime and GetTime() or 0)
+    local win = subWindowSeconds or self.windowSeconds
+    self:Prune(now)
+    self:FlushSessionWelford(now)
+    local ratesCopy = {}
+    local rawRates = self:GetBucketRates(unitSeconds, now, win)
+    for i = 1, #rawRates do
+        ratesCopy[i] = rawRates[i]
+    end
+    local scale = unitSeconds / self.bucketSeconds
+    local w = self.sessionWelford
+    local h = self.sessionHAC
+    local hScale = unitSeconds / h.blockSeconds
+    local hMean = (h.n > 0) and ((h.sum / h.n) * hScale) or 0
+    return {
+        bucketSeconds = self.bucketSeconds,
+        windowSeconds = win,
+        maxWindowSeconds = self.windowSeconds,
+        maxBuckets = math.max(2, math.ceil(win / self.bucketSeconds)),
+        unitSeconds = unitSeconds,
+        scale = scale,
+        total = self:GetTotal(now, win),
+        elapsed = self:GetElapsed(now, win),
+        bucketRates = ratesCopy,
+        sessionWelford = {
+            n = w.n or 0,
+            mean = (w.mean or 0) * scale,
+            m2 = (w.m2 or 0) * scale * scale,
+            std = (w.n and w.n >= 2) and math.sqrt(math.max(0, (w.m2 or 0) * scale * scale) / (w.n - 1)) or 0,
+        },
+        sessionHAC = {
+            n = h.n or 0,
+            blockSeconds = h.blockSeconds,
+            mean = hMean,
+        },
+    }
 end
 
 return RollingWindow

@@ -132,10 +132,29 @@ function Formatter.CIMethodLabel(ci, prefix)
     local n = (ci and ci.n) or 0
     local pre = (prefix and prefix ~= "") and (prefix .. " ") or ""
     local method = ci and ci.method or "student_t"
-    if method == "bootstrap_bca" then
+    local minN = ESFN.StatsMath and ESFN.StatsMath.BOOTSTRAP_MIN_N or 8
+    if method == "renewal_bootstrap_bca" then
+        return string.format("%s%d%% Renewal BCa CI (n=%d, B=%d)", pre, lvl, n, ci.resamples or 400)
+    elseif method == "renewal_delta_fallback" then
+        return string.format("%s%d%% Renewal Delta CI (n=%d, BCa min n=%d)", pre, lvl, n, minN)
+    elseif method == "renewal_delta" then
+        return string.format("%s%d%% Renewal Delta CI (n=%d)", pre, lvl, n)
+    elseif method == "compound_poisson" then
+        return string.format("%s%d%% Compound Poisson CI (n=%d)", pre, lvl, n)
+    elseif method == "session_renewal_delta" then
+        return string.format("%s%d%% Session Renewal CI (n=%d)", pre, lvl, n)
+    elseif method == "block_bootstrap_bca" then
+        return string.format("%s%d%% Block BCa CI (n=%d, b=%d, B=%d)", pre, lvl, n, ci.blockLen or 2, ci.resamples or 400)
+    elseif method == "hac_t_fallback" then
+        return string.format("%s%d%% Newey-West HAC CI (n=%d, L=%d, Block BCa min n=%d)", pre, lvl, n, ci.lag or 1, minN)
+    elseif method == "hac_t" then
+        return string.format("%s%d%% Newey-West HAC CI (n=%d, L=%d)", pre, lvl, n, ci.lag or 1)
+    elseif method == "session_hac_t" then
+        return string.format("%s%d%% Session HAC CI (n=%d)", pre, lvl, n)
+    elseif method == "bootstrap_bca" then
         return string.format("%s%d%% BCa Bootstrap CI (n=%d, B=%d)", pre, lvl, n, ci.resamples or 400)
     elseif method == "student_t_fallback" then
-        return string.format("%s%d%% Student-t CI (n=%d, BCa min n=%d)", pre, lvl, n, ESFN.StatsMath and ESFN.StatsMath.BOOTSTRAP_MIN_N or 8)
+        return string.format("%s%d%% Student-t CI (n=%d, BCa min n=%d)", pre, lvl, n, minN)
     elseif method == "session_student_t" then
         return string.format("%s%d%% Session Student-t CI (n=%d)", pre, lvl, n)
     elseif method == "wilson" then

@@ -225,6 +225,10 @@ function PanelManager:CreateOrUpdatePanel(panelId, cfg)
                                 ESFN.OptionsFrame:ShowPanelContextMenu(selfBtn.panelId)
                             end
                         end
+                    elseif IsControlKeyDown and IsControlKeyDown() and selfBtn.slot and ESFN.MetricInspector then
+                        local def = ESFN.Metrics and ESFN.Metrics:Get(selfBtn.slot.id)
+                        local tf = selfBtn.slot.timeframe or (def and def.defaultTimeframe) or "session"
+                        ESFN.MetricInspector:Open(selfBtn.slot.id, tf)
                     else
                         if ESFN.Dashboard then
                             ESFN.Dashboard:Toggle()

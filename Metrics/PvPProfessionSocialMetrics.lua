@@ -11,38 +11,53 @@ M:Register({
     format = function(tf, showCI, ciLevel)
         local pe = ESFN.PvPEngine
         local b = ESFN.DataStore:GetBucket(tf)
-        local win = (tf == "rolling60m") and pe.honorWin60m or pe.honorWin15m
         local rate, ci
         if tf == "rolling5m" or tf == "rolling15m" or tf == "rolling60m" or tf == "live" then
-            rate = win:GetRate(3600)
-            ci = ESFN.StatsMath.RateCI(win:GetBucketRates(3600), ciLevel, true)
+            local subWin = ESFN.LevelingEconomyEngine.TimeframeToSeconds(tf)
+            rate = pe.honorStream:GetRate(3600, nil, subWin)
+            ci = pe.honorStream:GetRateCI(3600, ciLevel, true, subWin)
         elseif tf == "session" then
             rate = (b.elapsed > 0) and ((b.honorGained or 0) / b.elapsed * 3600) or 0
-            ci = pe.honorWin15m:GetSessionRateCI(3600, ciLevel, true)
+            ci = pe.honorStream:GetSessionRateCI(3600, ciLevel, true)
         else
             rate = (b.elapsed > 0) and ((b.honorGained or 0) / b.elapsed * 3600) or 0
             ci = nil
         end
         return F.WithRateCI(rate, ci, showCI, "", 0), 1.0, 0.78, 0.25, rate
     end,
-    sparkline = function()
-        return ESFN.PvPEngine.honorWin15m:GetBucketRates(3600)
+    sparkline = function(tf)
+        local subWin = ESFN.LevelingEconomyEngine.TimeframeToSeconds(tf)
+        return ESFN.PvPEngine.honorStream:GetSparklineBins(3600, 12, subWin)
     end,
     tooltip = function(tf, _, ciLevel)
         local pe = ESFN.PvPEngine
         local b = ESFN.DataStore:GetBucket(tf)
-        local win = (tf == "rolling60m") and pe.honorWin60m or pe.honorWin15m
-        local ci = (tf == "session") and pe.honorWin15m:GetSessionRateCI(3600, ciLevel, true) or ESFN.StatsMath.RateCI(win:GetBucketRates(3600), ciLevel, true)
+        local subWin = ESFN.LevelingEconomyEngine.TimeframeToSeconds(tf)
+        local ci = (tf == "session") and pe.honorStream:GetSessionRateCI(3600, ciLevel, true) or pe.honorStream:GetRateCI(3600, ciLevel, true, (tf == "alltime" or tf == "account") and 900 or subWin)
         local prefix = (tf == "alltime" or tf == "account") and "15m Rolling" or nil
         local lines = {
             { "Total Honor (" .. tf .. ")", F.ShortNumber(b.honorGained or 0, 0) },
-            { "15m Rolling Honor/hr", F.ShortNumber(pe.honorWin15m:GetRate(3600), 0) },
+            { "5m Rolling Honor/hr", F.ShortNumber(pe.honorStream:GetRate(3600, nil, 300), 0) },
+            { "15m Rolling Honor/hr", F.ShortNumber(pe.honorStream:GetRate(3600, nil, 900), 0) },
         }
         if ci and ci.ready then
             lines[#lines + 1] = { F.CIMethodLabel(ci, prefix), string.format("[%s – %s]", F.ShortNumber(ci.low, 0), F.ShortNumber(ci.high, 0)) }
         end
         return lines
     end,
+    inspect = M.MakeEventInspect({
+        unitSeconds = 3600,
+        unitLabel = "/hr",
+        formula = "Honor/hr = Honor Gained / Elapsed Time × 3600s  (Renewal Delta-Method / Pairs BCa)",
+        getStream = function() return ESFN.PvPEngine.honorStream end,
+        getSubWindow = function(tf) return ESFN.LevelingEconomyEngine.TimeframeToSeconds(tf) end,
+        getInputs = function(tf, b)
+            return {
+                { label = "Total Honor (" .. tf .. ")", value = F.ShortNumber(b.honorGained or 0, 0) },
+                { label = "Elapsed Time (" .. tf .. ")", value = F.Duration(b.elapsed or 0) },
+            }
+        end,
+    }),
 })
 
 M:Register({
@@ -99,28 +114,29 @@ M:Register({
     format = function(tf, showCI, ciLevel)
         local pe = ESFN.ProfessionsEngine
         local b = ESFN.DataStore:GetBucket(tf)
-        local win = (tf == "rolling60m") and pe.nodesWin60m or pe.nodesWin15m
         local rate, ci
         if tf == "rolling5m" or tf == "rolling15m" or tf == "rolling60m" or tf == "live" then
-            rate = win:GetRate(3600)
-            ci = ESFN.StatsMath.RateCI(win:GetBucketRates(3600), ciLevel, true)
+            local subWin = ESFN.LevelingEconomyEngine.TimeframeToSeconds(tf)
+            rate = pe.nodesStream:GetRate(3600, nil, subWin)
+            ci = pe.nodesStream:GetRateCI(3600, ciLevel, true, subWin)
         elseif tf == "session" then
             rate = (b.elapsed > 0) and ((b.nodesGatheredTotal or 0) / b.elapsed * 3600) or 0
-            ci = pe.nodesWin15m:GetSessionRateCI(3600, ciLevel, true)
+            ci = pe.nodesStream:GetSessionRateCI(3600, ciLevel, true)
         else
             rate = (b.elapsed > 0) and ((b.nodesGatheredTotal or 0) / b.elapsed * 3600) or 0
             ci = nil
         end
         return F.WithRateCI(rate, ci, showCI, "", 1), 0.35, 1.0, 0.55, rate
     end,
-    sparkline = function()
-        return ESFN.ProfessionsEngine.nodesWin15m:GetBucketRates(3600)
+    sparkline = function(tf)
+        local subWin = ESFN.LevelingEconomyEngine.TimeframeToSeconds(tf)
+        return ESFN.ProfessionsEngine.nodesStream:GetSparklineBins(3600, 12, subWin)
     end,
     tooltip = function(tf, _, ciLevel)
         local pe = ESFN.ProfessionsEngine
         local b = ESFN.DataStore:GetBucket(tf)
-        local win = (tf == "rolling60m") and pe.nodesWin60m or pe.nodesWin15m
-        local ci = (tf == "session") and pe.nodesWin15m:GetSessionRateCI(3600, ciLevel, true) or ESFN.StatsMath.RateCI(win:GetBucketRates(3600), ciLevel, true)
+        local subWin = ESFN.LevelingEconomyEngine.TimeframeToSeconds(tf)
+        local ci = (tf == "session") and pe.nodesStream:GetSessionRateCI(3600, ciLevel, true) or pe.nodesStream:GetRateCI(3600, ciLevel, true, (tf == "alltime" or tf == "account") and 900 or subWin)
         local prefix = (tf == "alltime" or tf == "account") and "15m Rolling" or nil
         local top = ESFN.DataStore.GetTopN(b.nodesGathered, 10)
         local lines = { { "Total Nodes (" .. tf .. ")", tostring(b.nodesGatheredTotal or 0) } }
@@ -132,6 +148,19 @@ M:Register({
         end
         return lines
     end,
+    inspect = M.MakeEventInspect({
+        unitSeconds = 3600,
+        unitLabel = "/hr",
+        formula = "Nodes/hr = Nodes Gathered / Elapsed Time × 3600s  (Renewal Delta-Method / Pairs BCa)",
+        getStream = function() return ESFN.ProfessionsEngine.nodesStream end,
+        getSubWindow = function(tf) return ESFN.LevelingEconomyEngine.TimeframeToSeconds(tf) end,
+        getInputs = function(tf, b)
+            return {
+                { label = "Total Nodes (" .. tf .. ")", value = tostring(b.nodesGatheredTotal or 0) },
+                { label = "Elapsed Time (" .. tf .. ")", value = F.Duration(b.elapsed or 0) },
+            }
+        end,
+    }),
 })
 
 M:Register({
@@ -157,6 +186,14 @@ M:Register({
         end
         return lines
     end,
+    inspect = M.MakeWilsonInspect({
+        kLabel = "Skill-Ups (k)",
+        nLabel = "Attempts (n)",
+        formula = "Skill-Up% = Skill-Ups / Craft Attempts  (Wilson Score CI)",
+        getCounts = function(_, b)
+            return b.skillUps or 0, b.skillAttempts or 0
+        end,
+    }),
 })
 
 M:Register({
@@ -226,7 +263,8 @@ M:Register({
         local b = ESFN.DataStore:GetBucket(tf)
         local rate
         if tf == "live" or tf == "rolling5m" or tf == "rolling15m" then
-            rate = ESFN.SocialQuirkyEngine.chatWin15m:GetRate(60)
+            local subWin = (tf == "rolling15m") and 900 or 300
+            rate = ESFN.SocialQuirkyEngine.chatStream:GetRate(60, nil, subWin)
         else
             local elapsedMin = (b.elapsed or 0) / 60
             rate = (elapsedMin > 0) and ((b.chatMessagesSent or 0) / elapsedMin) or 0

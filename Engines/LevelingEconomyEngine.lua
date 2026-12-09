@@ -12,23 +12,15 @@ function LevelingEconomyEngine:Init()
     self.lootWindowOpen = false
     self.recentTargetTypes = {} -- [mobName] = creatureType cache
 
-    -- Rolling windows (bucketed for CI calculation: 5m, 15m max, 60m max)
-    self.xpWin5m = ESFN.RollingWindow.New(300, 30)
-    self.xpWin15m = ESFN.RollingWindow.New(900, 60)
-    self.xpWin60m = ESFN.RollingWindow.New(3600, 120)
-    self.mobXpWin15m = ESFN.RollingWindow.New(900, 60)
-    self.mobXpWin60m = ESFN.RollingWindow.New(3600, 120)
-    self.questXpWin15m = ESFN.RollingWindow.New(900, 60)
-    self.questXpWin60m = ESFN.RollingWindow.New(3600, 120)
-    self.killsWin15m = ESFN.RollingWindow.New(900, 60)
-    self.killsWin60m = ESFN.RollingWindow.New(3600, 120)
-    self.goldWin15m = ESFN.RollingWindow.New(900, 60)
-    self.goldWin60m = ESFN.RollingWindow.New(3600, 120)
-    self.lootValWin15m = ESFN.RollingWindow.New(900, 60)
-    self.lootValWin60m = ESFN.RollingWindow.New(3600, 120)
-    self.repWin15m = ESFN.RollingWindow.New(900, 60)
-    self.repWin60m = ESFN.RollingWindow.New(3600, 120)
-    self.consumableWin15m = ESFN.RollingWindow.New(900, 60)
+    -- Unified 60m streams (EventStream for discrete events, 5s Fine-Tick RollingWindow for signed Net Gold)
+    self.xpStream = ESFN.EventStream.New(3600, 1.5)
+    self.mobXpStream = ESFN.EventStream.New(3600, 1.5)
+    self.questXpStream = ESFN.EventStream.New(3600, 1.5)
+    self.killsStream = ESFN.EventStream.New(3600, 1.5)
+    self.lootValStream = ESFN.EventStream.New(3600, 1.5)
+    self.repStream = ESFN.EventStream.New(3600, 1.5)
+    self.consumableStream = ESFN.EventStream.New(3600, 1.5)
+    self.goldWin = ESFN.RollingWindow.New(3600, 5, 30)
 
     -- Cache creature types when targeting or mouseovering mobs
     local function cacheUnitType(unit)
@@ -61,14 +53,11 @@ function LevelingEconomyEngine:Init()
         end
         if delta > 0 then
             ESFN.DataStore:AddScalar("xpGained", delta)
-            self.xpWin5m:Add(delta)
-            self.xpWin15m:Add(delta)
-            self.xpWin60m:Add(delta)
+            self.xpStream:Add(delta)
             local now = GetTime and GetTime() or 0
             if self.atQuestTurnin and (now - (self._lastMobXpAt or 0)) > 0.3 then
                 ESFN.DataStore:AddScalar("questXP", delta)
-                self.questXpWin15m:Add(delta)
-                self.questXpWin60m:Add(delta)
+                self.questXpStream:Add(delta, now)
             end
         end
         self.lastXP = cur
@@ -93,8 +82,7 @@ function LevelingEconomyEngine:Init()
             self._lastMobXpAt = now
             ESFN.DataStore:AddScalar("killXP", xp)
             ESFN.DataStore:AddScalar("killXPCount", 1)
-            self.mobXpWin15m:Add(xp)
-            self.mobXpWin60m:Add(xp)
+            self.mobXpStream:Add(xp, now)
             if mobName and mobName ~= "" then
                 local alreadyCounted = self._lastPartyKillAt and (now - self._lastPartyKillAt) < 0.25 and (self._lastKillKey == mobName or self._lastKillKey == "Enemy")
                 if not alreadyCounted then
@@ -146,8 +134,7 @@ function LevelingEconomyEngine:Init()
         self.lastMoney = cur
         if delta == 0 then return end
         ESFN.DataStore:AddScalar("goldNet", delta)
-        self.goldWin15m:Add(delta)
-        self.goldWin60m:Add(delta)
+        self.goldWin:Add(delta)
         if delta > 0 then
             if self.lootWindowOpen then
                 ESFN.DataStore:AddScalar("goldLooted", delta)
@@ -220,8 +207,7 @@ function LevelingEconomyEngine:Init()
         if sellPrice and sellPrice > 0 then
             local val = sellPrice * qty
             ESFN.DataStore:AddScalar("lootVendorValue", val)
-            self.lootValWin15m:Add(val)
-            self.lootValWin60m:Add(val)
+            self.lootValStream:Add(val)
         end
 
         if ESFN.LuckEngine and ESFN.LuckEngine.OnItemLooted then
@@ -250,7 +236,7 @@ function LevelingEconomyEngine:Init()
             or lower:find("scroll") or lower:find("stone") then
             ESFN.DataStore:AddScalar("consumablesUsed", 1)
             ESFN.DataStore:AddMapCount("consumablesByName", name, 1)
-            self.consumableWin15m:Add(1)
+            self.consumableStream:Add(1)
         end
     end)
 
@@ -266,8 +252,7 @@ function LevelingEconomyEngine:Init()
             local n = tonumber(amt) or 0
             ESFN.DataStore:AddScalar("repGained", n)
             ESFN.DataStore:AddMapCount("repByFaction", faction, n)
-            self.repWin15m:Add(n)
-            self.repWin60m:Add(n)
+            self.repStream:Add(n)
         end
     end)
 
@@ -287,48 +272,40 @@ function LevelingEconomyEngine:UpdatePeakWindows()
     local ds = ESFN.DataStore
     if not ds then return end
     -- Scale total in window by full window duration (15m = 0.25h, 60m = 1.0h) so short warmups never inflate peaks
-    ds:UpdatePeakRate("peak15m", "xpPerHour", self.xpWin15m:GetTotal() * 4)
-    ds:UpdatePeakRate("peak15m", "mobXpPerHour", self.mobXpWin15m:GetTotal() * 4)
-    ds:UpdatePeakRate("peak15m", "questXpPerHour", self.questXpWin15m:GetTotal() * 4)
-    ds:UpdatePeakRate("peak15m", "killsPerHour", self.killsWin15m:GetTotal() * 4)
-    ds:UpdatePeakRate("peak15m", "goldPerHour", self.goldWin15m:GetTotal() * 4)
-    if ESFN.PvPEngine and ESFN.PvPEngine.honorWin15m then
-        ds:UpdatePeakRate("peak15m", "honorPerHour", ESFN.PvPEngine.honorWin15m:GetTotal() * 4)
+    ds:UpdatePeakRate("peak15m", "xpPerHour", self.xpStream:GetTotal(900) * 4)
+    ds:UpdatePeakRate("peak15m", "mobXpPerHour", self.mobXpStream:GetTotal(900) * 4)
+    ds:UpdatePeakRate("peak15m", "questXpPerHour", self.questXpStream:GetTotal(900) * 4)
+    ds:UpdatePeakRate("peak15m", "killsPerHour", self.killsStream:GetTotal(900) * 4)
+    ds:UpdatePeakRate("peak15m", "goldPerHour", self.goldWin:GetTotal(nil, 900) * 4)
+    if ESFN.PvPEngine and ESFN.PvPEngine.honorStream then
+        ds:UpdatePeakRate("peak15m", "honorPerHour", ESFN.PvPEngine.honorStream:GetTotal(900) * 4)
     end
-    if ESFN.ProfessionsEngine and ESFN.ProfessionsEngine.nodesWin15m then
-        ds:UpdatePeakRate("peak15m", "nodesPerHour", ESFN.ProfessionsEngine.nodesWin15m:GetTotal() * 4)
+    if ESFN.ProfessionsEngine and ESFN.ProfessionsEngine.nodesStream then
+        ds:UpdatePeakRate("peak15m", "nodesPerHour", ESFN.ProfessionsEngine.nodesStream:GetTotal(900) * 4)
     end
 
-    ds:UpdatePeakRate("peak60m", "xpPerHour", self.xpWin60m:GetTotal())
-    ds:UpdatePeakRate("peak60m", "mobXpPerHour", self.mobXpWin60m:GetTotal())
-    ds:UpdatePeakRate("peak60m", "questXpPerHour", self.questXpWin60m:GetTotal())
-    ds:UpdatePeakRate("peak60m", "killsPerHour", self.killsWin60m:GetTotal())
-    ds:UpdatePeakRate("peak60m", "goldPerHour", self.goldWin60m:GetTotal())
-    if ESFN.PvPEngine and ESFN.PvPEngine.honorWin60m then
-        ds:UpdatePeakRate("peak60m", "honorPerHour", ESFN.PvPEngine.honorWin60m:GetTotal())
+    ds:UpdatePeakRate("peak60m", "xpPerHour", self.xpStream:GetTotal(3600))
+    ds:UpdatePeakRate("peak60m", "mobXpPerHour", self.mobXpStream:GetTotal(3600))
+    ds:UpdatePeakRate("peak60m", "questXpPerHour", self.questXpStream:GetTotal(3600))
+    ds:UpdatePeakRate("peak60m", "killsPerHour", self.killsStream:GetTotal(3600))
+    ds:UpdatePeakRate("peak60m", "goldPerHour", self.goldWin:GetTotal(nil, 3600))
+    if ESFN.PvPEngine and ESFN.PvPEngine.honorStream then
+        ds:UpdatePeakRate("peak60m", "honorPerHour", ESFN.PvPEngine.honorStream:GetTotal(3600))
     end
-    if ESFN.ProfessionsEngine and ESFN.ProfessionsEngine.nodesWin60m then
-        ds:UpdatePeakRate("peak60m", "nodesPerHour", ESFN.ProfessionsEngine.nodesWin60m:GetTotal())
+    if ESFN.ProfessionsEngine and ESFN.ProfessionsEngine.nodesStream then
+        ds:UpdatePeakRate("peak60m", "nodesPerHour", ESFN.ProfessionsEngine.nodesStream:GetTotal(3600))
     end
 end
 
 function LevelingEconomyEngine:ResetRolling()
-    self.xpWin5m:Reset()
-    self.xpWin15m:Reset()
-    self.xpWin60m:Reset()
-    self.mobXpWin15m:Reset()
-    self.mobXpWin60m:Reset()
-    self.questXpWin15m:Reset()
-    self.questXpWin60m:Reset()
-    self.killsWin15m:Reset()
-    self.killsWin60m:Reset()
-    self.goldWin15m:Reset()
-    self.goldWin60m:Reset()
-    self.lootValWin15m:Reset()
-    self.lootValWin60m:Reset()
-    self.repWin15m:Reset()
-    self.repWin60m:Reset()
-    self.consumableWin15m:Reset()
+    self.xpStream:Reset()
+    self.mobXpStream:Reset()
+    self.questXpStream:Reset()
+    self.killsStream:Reset()
+    self.lootValStream:Reset()
+    self.repStream:Reset()
+    self.consumableStream:Reset()
+    self.goldWin:Reset()
 end
 
 function LevelingEconomyEngine:RecordMobKill(mobName)
@@ -352,8 +329,7 @@ function LevelingEconomyEngine:RecordMobKill(mobName)
         ds:AddMapCount("mobTypesKilled", ctype, 1)
     end
 
-    self.killsWin15m:Add(1)
-    self.killsWin60m:Add(1)
+    self.killsStream:Add(1)
 
     if ESFN.LuckEngine and ESFN.LuckEngine.OnMobKilled then
         ESFN.LuckEngine:OnMobKilled(mobName)
@@ -425,79 +401,70 @@ function LevelingEconomyEngine:TickDowntimeAndDurability(dt)
     self.lastDurabilityRatio = curRatio
 end
 
-function LevelingEconomyEngine:GetXPRateAndCI(timeframe, ciLevel)
+function LevelingEconomyEngine.TimeframeToSeconds(tf)
+    if tf == "rolling5m" or tf == "live" then return 300 end
+    if tf == "rolling60m" then return 3600 end
+    return 900
+end
+
+local function evalEventRateAndCI(stream, scalarKey, timeframe, ciLevel)
     local level = ciLevel or (ESFN.ProfileManager and ESFN.ProfileManager:GetCILevel()) or 95
-    if timeframe == "rolling5m" or timeframe == "live" then
-        local rate = self.xpWin5m:GetRate(3600)
-        local ci = ESFN.StatsMath.RateCI(self.xpWin5m:GetBucketRates(3600), level, true)
-        ci.bucketSeconds = self.xpWin5m:GetBucketSeconds()
-        return rate, ci
-    elseif timeframe == "rolling15m" then
-        local rate = self.xpWin15m:GetRate(3600)
-        local ci = ESFN.StatsMath.RateCI(self.xpWin15m:GetBucketRates(3600), level, true)
-        ci.bucketSeconds = self.xpWin15m:GetBucketSeconds()
-        return rate, ci
-    elseif timeframe == "rolling60m" then
-        local rate = self.xpWin60m:GetRate(3600)
-        local ci = ESFN.StatsMath.RateCI(self.xpWin60m:GetBucketRates(3600), level, true)
-        ci.bucketSeconds = self.xpWin60m:GetBucketSeconds()
+    if timeframe == "rolling5m" or timeframe == "live" or timeframe == "rolling15m" or timeframe == "rolling60m" then
+        local winSec = LevelingEconomyEngine.TimeframeToSeconds(timeframe)
+        local rate = stream:GetRate(3600, nil, winSec)
+        local ci = stream:GetRateCI(3600, level, true, winSec)
         return rate, ci
     elseif timeframe == "session" then
         local b = ESFN.DataStore:GetBucket("session")
-        local rate = (b.elapsed > 0) and ((b.xpGained / b.elapsed) * 3600) or 0
-        local ci = self.xpWin15m:GetSessionRateCI(3600, level, true)
+        local rate = (b.elapsed > 0) and (((b[scalarKey] or 0) / b.elapsed) * 3600) or 0
+        local ci = stream:GetSessionRateCI(3600, level, true)
         return rate, ci
     else
         local b = ESFN.DataStore:GetBucket(timeframe)
-        local rate = (b.elapsed > 0) and ((b.xpGained / b.elapsed) * 3600) or 0
+        local rate = (b.elapsed > 0) and (((b[scalarKey] or 0) / b.elapsed) * 3600) or 0
         return rate, { value = rate, low = rate, high = rate, margin = 0, std = 0, n = 0, level = level, ready = false, method = "unavailable" }
     end
+end
+
+function LevelingEconomyEngine:GetXPRateAndCI(timeframe, ciLevel)
+    return evalEventRateAndCI(self.xpStream, "xpGained", timeframe, ciLevel)
 end
 
 function LevelingEconomyEngine:GetMobXPRateAndCI(timeframe, ciLevel)
-    local level = ciLevel or (ESFN.ProfileManager and ESFN.ProfileManager:GetCILevel()) or 95
-    if timeframe == "rolling60m" then
-        local rate = self.mobXpWin60m:GetRate(3600)
-        local ci = ESFN.StatsMath.RateCI(self.mobXpWin60m:GetBucketRates(3600), level, true)
-        ci.bucketSeconds = self.mobXpWin60m:GetBucketSeconds()
-        return rate, ci
-    elseif timeframe == "rolling5m" or timeframe == "rolling15m" or timeframe == "live" then
-        local rate = self.mobXpWin15m:GetRate(3600)
-        local ci = ESFN.StatsMath.RateCI(self.mobXpWin15m:GetBucketRates(3600), level, true)
-        ci.bucketSeconds = self.mobXpWin15m:GetBucketSeconds()
-        return rate, ci
-    elseif timeframe == "session" then
-        local b = ESFN.DataStore:GetBucket("session")
-        local rate = (b.elapsed > 0) and (((b.killXP or 0) / b.elapsed) * 3600) or 0
-        local ci = self.mobXpWin15m:GetSessionRateCI(3600, level, true)
-        return rate, ci
-    else
-        local b = ESFN.DataStore:GetBucket(timeframe)
-        local rate = (b.elapsed > 0) and (((b.killXP or 0) / b.elapsed) * 3600) or 0
-        return rate, { value = rate, low = rate, high = rate, margin = 0, std = 0, n = 0, level = level, ready = false, method = "unavailable" }
-    end
+    return evalEventRateAndCI(self.mobXpStream, "killXP", timeframe, ciLevel)
 end
 
 function LevelingEconomyEngine:GetQuestXPRateAndCI(timeframe, ciLevel)
+    return evalEventRateAndCI(self.questXpStream, "questXP", timeframe, ciLevel)
+end
+
+function LevelingEconomyEngine:GetKillsRateAndCI(timeframe, ciLevel)
+    return evalEventRateAndCI(self.killsStream, "kills", timeframe, ciLevel)
+end
+
+function LevelingEconomyEngine:GetRepRateAndCI(timeframe, ciLevel)
+    return evalEventRateAndCI(self.repStream, "repGained", timeframe, ciLevel)
+end
+
+function LevelingEconomyEngine:GetLootValRateAndCI(timeframe, ciLevel)
+    return evalEventRateAndCI(self.lootValStream, "lootVendorValue", timeframe, ciLevel)
+end
+
+function LevelingEconomyEngine:GetGoldRateAndCI(timeframe, ciLevel)
     local level = ciLevel or (ESFN.ProfileManager and ESFN.ProfileManager:GetCILevel()) or 95
-    if timeframe == "rolling60m" then
-        local rate = self.questXpWin60m:GetRate(3600)
-        local ci = ESFN.StatsMath.RateCI(self.questXpWin60m:GetBucketRates(3600), level, true)
-        ci.bucketSeconds = self.questXpWin60m:GetBucketSeconds()
-        return rate, ci
-    elseif timeframe == "rolling5m" or timeframe == "rolling15m" or timeframe == "live" then
-        local rate = self.questXpWin15m:GetRate(3600)
-        local ci = ESFN.StatsMath.RateCI(self.questXpWin15m:GetBucketRates(3600), level, true)
-        ci.bucketSeconds = self.questXpWin15m:GetBucketSeconds()
+    if timeframe == "rolling5m" or timeframe == "live" or timeframe == "rolling15m" or timeframe == "rolling60m" then
+        local winSec = LevelingEconomyEngine.TimeframeToSeconds(timeframe)
+        local rate = self.goldWin:GetRate(3600, nil, winSec)
+        local ci = self.goldWin:GetHACRateCI(3600, level, false, winSec)
         return rate, ci
     elseif timeframe == "session" then
         local b = ESFN.DataStore:GetBucket("session")
-        local rate = (b.elapsed > 0) and (((b.questXP or 0) / b.elapsed) * 3600) or 0
-        local ci = self.questXpWin15m:GetSessionRateCI(3600, level, true)
+        local rate = (b.elapsed > 0) and (((b.goldNet or 0) / b.elapsed) * 3600) or 0
+        local ci = self.goldWin:GetSessionHACRateCI(3600, level, false)
         return rate, ci
     else
         local b = ESFN.DataStore:GetBucket(timeframe)
-        local rate = (b.elapsed > 0) and (((b.questXP or 0) / b.elapsed) * 3600) or 0
+        local rate = (b.elapsed > 0) and (((b.goldNet or 0) / b.elapsed) * 3600) or 0
         return rate, { value = rate, low = rate, high = rate, margin = 0, std = 0, n = 0, level = level, ready = false, method = "unavailable" }
     end
 end

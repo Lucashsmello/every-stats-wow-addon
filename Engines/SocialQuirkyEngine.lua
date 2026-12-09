@@ -4,7 +4,7 @@ local SocialQuirkyEngine = {}
 ESFN.SocialQuirkyEngine = SocialQuirkyEngine
 
 function SocialQuirkyEngine:Init()
-    self.chatWin15m = ESFN.RollingWindow.New(900, 60)
+    self.chatStream = ESFN.EventStream.New(900, 0)
     self.wasNearDeath = false
     self.atTrade = false
     self.atMail = false
@@ -39,7 +39,7 @@ function SocialQuirkyEngine:Init()
         if isWhisper or (playerName ~= "" and short == playerName) then
             ESFN.DataStore:AddScalar("chatMessagesSent", 1)
             if isWhisper then ESFN.DataStore:AddScalar("whispersSent", 1) end
-            self.chatWin15m:Add(1)
+            self.chatStream:Add(1)
         end
     end
     for _, ev in ipairs({ "CHAT_MSG_SAY", "CHAT_MSG_YELL", "CHAT_MSG_PARTY", "CHAT_MSG_RAID", "CHAT_MSG_GUILD" }) do
@@ -87,7 +87,7 @@ function SocialQuirkyEngine:Init()
 end
 
 function SocialQuirkyEngine:ResetRolling()
-    if self.chatWin15m then self.chatWin15m:Reset() end
+    if self.chatStream then self.chatStream:Reset() end
     self.wasNearDeath = false
     self._lastHeatmapXP = 0
     self._lastHeatmapKills = 0

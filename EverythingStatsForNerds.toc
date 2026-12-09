@@ -13,6 +13,7 @@ Locales\enUS.lua
 Core\Init.lua
 Core\EventBus.lua
 Core\RollingWindow.lua
+Core\EventStream.lua
 Core\StatsMath.lua
 Core\LuckMath.lua
 Core\ProbabilityMath.lua
@@ -43,6 +44,7 @@ UI\SparklineRenderer.lua
 UI\TooltipBuilder.lua
 UI\PanelManager.lua
 UI\Dashboard.lua
+UI\MetricInspector.lua
 Config\OptionsFrame.lua
 
 # Automated Self-Test Suite

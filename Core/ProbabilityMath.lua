@@ -79,18 +79,22 @@ function ProbabilityMath.DropOdds(dropRate, killsWithoutDrop)
 end
 
 -- 3. Ding Probability within targetHours (e.g., 0.5 for 30m, 1.0 for 1h)
--- Uses XP/hr mean & per-bucket std (scaled to per-hour) across time buckets of length bucketSeconds.
--- Because xpStdPerHour is the std of bucketSeconds-long buckets scaled by (3600 / bucketSeconds),
--- summing (3600 * targetHours / bucketSeconds) independent buckets gives:
---   stdXP = xpStdPerHour * sqrt(targetHours * bucketSeconds / 3600)
-function ProbabilityMath.DingProbability(remainingXP, xpMeanPerHour, xpStdPerHour, targetHours, bucketSeconds)
+-- Preferred bucket-invariant mode: pass hourlyStd (from ci.hourlyStd = SE * sqrt(windowHours)),
+-- giving stdXP = hourlyStd * sqrt(targetHours) for both Renewal and HAC estimators.
+-- Legacy fallback: when hourlyStd is nil, scales per-bucket std by sqrt(targetHours * bucketSeconds / 3600).
+function ProbabilityMath.DingProbability(remainingXP, xpMeanPerHour, xpStdPerHour, targetHours, bucketSeconds, hourlyStd)
     targetHours = targetHours or 1.0
     bucketSeconds = bucketSeconds or 60
     if not remainingXP or remainingXP <= 0 then return 1.0 end
     if not xpMeanPerHour or xpMeanPerHour <= 0 or targetHours <= 0 then return 0.0 end
 
     local expectedXP = xpMeanPerHour * targetHours
-    local stdXP = (xpStdPerHour or 0) * math.sqrt(targetHours * (bucketSeconds / 3600))
+    local stdXP
+    if hourlyStd ~= nil then
+        stdXP = math.max(0, hourlyStd) * math.sqrt(targetHours)
+    else
+        stdXP = (xpStdPerHour or 0) * math.sqrt(targetHours * (bucketSeconds / 3600))
+    end
     if stdXP <= 1e-6 then
         return expectedXP >= remainingXP and 1.0 or 0.0
     end

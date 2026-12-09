@@ -3,6 +3,29 @@ local _, ESFN = ...
 local CombatEngine = {}
 ESFN.CombatEngine = CombatEngine
 
+local function newFightRenewal()
+    return { n = 0, meanX = 0, meanT = 0, m2X = 0, m2T = 0, coM2XT = 0, sumX = 0, sumX2 = 0, totalT = 0 }
+end
+
+local function pushFightRenewal(w, dt, val)
+    if not w or not dt or dt <= 0 then return end
+    val = val or 0
+    local n = w.n + 1
+    local dx = val - w.meanX
+    local dtDiff = dt - w.meanT
+    w.meanX = w.meanX + dx / n
+    w.meanT = w.meanT + dtDiff / n
+    local dx2 = val - w.meanX
+    local dt2 = dt - w.meanT
+    w.m2X = w.m2X + dx * dx2
+    w.m2T = w.m2T + dtDiff * dt2
+    w.coM2XT = w.coM2XT + dx * dt2
+    w.sumX = w.sumX + val
+    w.sumX2 = w.sumX2 + val * val
+    w.totalT = w.totalT + dt
+    w.n = n
+end
+
 function CombatEngine:Init()
     self.inCombat = false
     self.combatStartedAt = 0
@@ -13,11 +36,19 @@ function CombatEngine:Init()
     self.lastAttacker = "Unknown"
     self.gcdEndTime = 0
 
-    -- Rolling windows (bucketed for CI calculation)
-    self.dpsWin = ESFN.RollingWindow.New(30, 5)
-    self.hpsWin = ESFN.RollingWindow.New(30, 5)
-    self.dtpsWin = ESFN.RollingWindow.New(30, 5)
-    self.apmWin = ESFN.RollingWindow.New(120, 15)
+    -- Fine-tick 1s combat windows (30s = 30 ticks for HAC / Circular Block BCa) + uncoalesced APM EventStream
+    self.dpsWin = ESFN.RollingWindow.New(30, 1)
+    self.hpsWin = ESFN.RollingWindow.New(30, 1)
+    self.dtpsWin = ESFN.RollingWindow.New(30, 1)
+    self.apmStream = ESFN.EventStream.New(120, 0)
+    self.fightDmg = 0
+    self.fightHeal = 0
+    self.fightTaken = 0
+    self.sessionFightRenewal = {
+        dps = newFightRenewal(),
+        hps = newFightRenewal(),
+        dtps = newFightRenewal(),
+    }
     self.recentIncomingHits = {} -- last 20 hits taken for lethal burst risk
     self.meterTotals = {}
     self.pendingMeterSessions = {}
@@ -54,6 +85,9 @@ function CombatEngine:Init()
     ESFN.EventBus:RegisterEvent("PLAYER_REGEN_DISABLED", function()
         self.inCombat = true
         self.combatStartedAt = GetTime and GetTime() or 0
+        self.fightDmg = 0
+        self.fightHeal = 0
+        self.fightTaken = 0
     end)
 
     ESFN.EventBus:RegisterEvent("PLAYER_REGEN_ENABLED", function()
@@ -67,6 +101,24 @@ function CombatEngine:Init()
         self.lastFightDPSBuckets = copyRates(self.dpsWin:GetBucketRates(1))
         self.lastFightHPSBuckets = copyRates(self.hpsWin:GetBucketRates(1))
         self.lastFightDTPSBuckets = copyRates(self.dtpsWin:GetBucketRates(1))
+
+        local meterActive = self.meterActiveForType or {}
+        local dmgType = Enum and Enum.DamageMeterType and Enum.DamageMeterType.DamageDone
+        local healType = Enum and Enum.DamageMeterType and Enum.DamageMeterType.HealingDone
+        local takenType = Enum and Enum.DamageMeterType and Enum.DamageMeterType.DamageTaken
+        if not (dmgType and meterActive[dmgType]) and (self.fightDmg or 0) > 0 then
+            self:RecordFightSample("dps", self.lastFightDuration, self.fightDmg)
+        end
+        if not (healType and meterActive[healType]) and (self.fightHeal or 0) > 0 then
+            self:RecordFightSample("hps", self.lastFightDuration, self.fightHeal)
+        end
+        if not (takenType and meterActive[takenType]) and (self.fightTaken or 0) > 0 then
+            self:RecordFightSample("dtps", self.lastFightDuration, self.fightTaken)
+        end
+        self.fightDmg = 0
+        self.fightHeal = 0
+        self.fightTaken = 0
+
         if C_Timer and C_Timer.After then
             C_Timer.After(0.4, function() self:FlushPendingMeterSessions() end)
             C_Timer.After(1.2, function() self:FlushPendingMeterSessions() end)
@@ -172,7 +224,15 @@ function CombatEngine:ResetRolling()
     self.dpsWin:Reset()
     self.hpsWin:Reset()
     self.dtpsWin:Reset()
-    self.apmWin:Reset()
+    self.apmStream:Reset()
+    self.fightDmg = 0
+    self.fightHeal = 0
+    self.fightTaken = 0
+    self.sessionFightRenewal = {
+        dps = newFightRenewal(),
+        hps = newFightRenewal(),
+        dtps = newFightRenewal(),
+    }
     self.recentIncomingHits = {}
     self.meterTotals = {}
     self.pendingMeterSessions = {}
@@ -183,16 +243,31 @@ function CombatEngine:ResetRolling()
     self.lastFightDTPSBuckets = nil
 end
 
+function CombatEngine:RecordFightSample(channel, duration, total)
+    local w = self.sessionFightRenewal and self.sessionFightRenewal[channel]
+    if w and duration and duration > 0 then
+        pushFightRenewal(w, duration, total or 0)
+    end
+end
+
+function CombatEngine:GetSessionCombatCI(channel, ciLevel)
+    local w = self.sessionFightRenewal and self.sessionFightRenewal[channel]
+    if not w then
+        return { value = 0, low = 0, high = 0, margin = 0, std = 0, n = 0, level = ciLevel or 95, ready = false, method = "session_renewal_delta" }
+    end
+    return ESFN.StatsMath.BivariateWelfordRenewalCI(w, 1, ciLevel, true)
+end
+
 function CombatEngine:GetLastFightDPSCI(ciLevel)
     if not self.lastFightDPSBuckets or #self.lastFightDPSBuckets < 3 then
-        return { value = self.lastFightDPS or 0, low = self.lastFightDPS or 0, high = self.lastFightDPS or 0, margin = 0, std = 0, n = self.lastFightDPSBuckets and #self.lastFightDPSBuckets or 0, level = ciLevel or 95, ready = false, method = "student_t" }
+        return { value = self.lastFightDPS or 0, low = self.lastFightDPS or 0, high = self.lastFightDPS or 0, margin = 0, std = 0, n = self.lastFightDPSBuckets and #self.lastFightDPSBuckets or 0, level = ciLevel or 95, ready = false, method = "hac_t" }
     end
-    return ESFN.StatsMath.RateCI(self.lastFightDPSBuckets, ciLevel, true)
+    return ESFN.StatsMath.HACRateCI(self.lastFightDPSBuckets, 1, ciLevel, true, self.lastFightDPSBuckets, "lastfight")
 end
 
 function CombatEngine:RecordAction()
     ESFN.DataStore:AddScalar("actionsCount", 1)
-    self.apmWin:Add(1)
+    self.apmStream:Add(1)
 end
 
 function CombatEngine:Tick(dt)
@@ -259,6 +334,7 @@ function CombatEngine:OnUnitCombat(unitTarget, eventType, flagText, amount, scho
             if not (dmgType and meterActive[dmgType]) then
                 ds:AddScalar("damageDealt", amount)
                 self.dpsWin:Add(amount)
+                self.fightDmg = (self.fightDmg or 0) + amount
             end
             self:UpdateRecord("biggestHit", amount, spellLabel, targetName)
             if flagText == "CRITICAL" then
@@ -268,6 +344,7 @@ function CombatEngine:OnUnitCombat(unitTarget, eventType, flagText, amount, scho
             if not (healType and meterActive[healType]) then
                 ds:AddScalar("healingDone", amount)
                 self.hpsWin:Add(amount)
+                self.fightHeal = (self.fightHeal or 0) + amount
             end
             self:UpdateRecord("biggestHeal", amount, spellLabel, targetName)
         end
@@ -281,6 +358,7 @@ function CombatEngine:OnUnitCombat(unitTarget, eventType, flagText, amount, scho
             if not (takenType and meterActive[takenType]) then
                 ds:AddScalar("damageTaken", amount)
                 self.dtpsWin:Add(amount)
+                self.fightTaken = (self.fightTaken or 0) + amount
             end
             self.lastAttacker = attacker
             self:UpdateRecord("biggestTaken", amount, "Enemy Attack", attacker)
@@ -292,6 +370,7 @@ function CombatEngine:OnUnitCombat(unitTarget, eventType, flagText, amount, scho
                 if not (healType and meterActive[healType]) then
                     ds:AddScalar("healingDone", amount)
                     self.hpsWin:Add(amount)
+                    self.fightHeal = (self.fightHeal or 0) + amount
                 end
                 self:UpdateRecord("biggestHeal", amount, spellLabel, "Self")
             end
@@ -333,14 +412,17 @@ function CombatEngine:ReadMeterSession(sessionID, meterType)
                     ds:AddScalar("damageDealt", delta)
                     self.dpsWin:Add(delta)
                     self.lastFightDPS = perSec
+                    self:RecordFightSample("dps", dur, delta)
                 elseif isHeal then
                     ds:AddScalar("healingDone", delta)
                     self.hpsWin:Add(delta)
                     self.lastFightHPS = perSec
+                    self:RecordFightSample("hps", dur, delta)
                 elseif isTaken then
                     ds:AddScalar("damageTaken", delta)
                     self.dtpsWin:Add(delta)
                     self.lastFightDTPS = perSec
+                    self:RecordFightSample("dtps", dur, delta)
                 end
             end
             return true

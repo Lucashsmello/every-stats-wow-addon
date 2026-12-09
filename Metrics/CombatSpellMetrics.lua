@@ -15,14 +15,14 @@ M:Register({
                 ci = ce:GetLastFightDPSCI(ciLevel)
             else
                 rate = ce.dpsWin:GetRate(1)
-                ci = ESFN.StatsMath.RateCI(ce.dpsWin:GetBucketRates(1), ciLevel, true)
+                ci = ce.dpsWin:GetHACRateCI(1, ciLevel, true)
             end
         elseif tf == "rolling5m" or tf == "rolling15m" or tf == "rolling60m" then
             rate = ce.dpsWin:GetRate(1)
-            ci = ESFN.StatsMath.RateCI(ce.dpsWin:GetBucketRates(1), ciLevel, true)
+            ci = ce.dpsWin:GetHACRateCI(1, ciLevel, true)
         elseif tf == "session" then
             rate = ((b.combatTime or 0) > 0) and ((b.damageDealt or 0) / b.combatTime) or 0
-            ci = ce.dpsWin:GetSessionRateCI(1, ciLevel, true)
+            ci = ce:GetSessionCombatCI("dps", ciLevel)
         else
             rate = ((b.combatTime or 0) > 0) and ((b.damageDealt or 0) / b.combatTime) or 0
             ci = nil
@@ -30,7 +30,7 @@ M:Register({
         return F.WithRateCI(rate, ci, showCI, "", 1), 1.0, 0.38, 0.38, rate
     end,
     sparkline = function()
-        return ESFN.CombatEngine.dpsWin:GetBucketRates(1)
+        return ESFN.CombatEngine.dpsWin:GetSparklineBins(1, 12)
     end,
     tooltip = function(tf, _, ciLevel)
         local ce = ESFN.CombatEngine
@@ -40,9 +40,10 @@ M:Register({
             ci = ce:GetLastFightDPSCI(ciLevel)
             prefix = "Last Fight"
         elseif tf == "session" then
-            ci = ce.dpsWin:GetSessionRateCI(1, ciLevel, true)
+            ci = ce:GetSessionCombatCI("dps", ciLevel)
+            prefix = "Per-Fight"
         else
-            ci = ESFN.StatsMath.RateCI(ce.dpsWin:GetBucketRates(1), ciLevel, true)
+            ci = ce.dpsWin:GetHACRateCI(1, ciLevel, true)
             if tf == "alltime" or tf == "account" then prefix = "30s Live" end
         end
         local cbt = b.combatTime or 0
@@ -56,10 +57,36 @@ M:Register({
         if ci and ci.ready then
             lines[#lines + 1] = { F.CIMethodLabel(ci, prefix), string.format("[%s – %s]", F.ShortNumber(ci.low, 1), F.ShortNumber(ci.high, 1)) }
         else
-            lines[#lines + 1] = { string.format("%d%% CI", ciLevel or 95), "Warming up (<3 buckets)" }
+            lines[#lines + 1] = { string.format("%d%% CI", ciLevel or 95), "Warming up (collecting ticks)" }
         end
         return lines
     end,
+    inspect = M.MakeRollingInspect({
+        unitSeconds = 1,
+        unitLabel = "/s",
+        formula = "DPS = Total Damage / Combat Time  (Live: 1s Newey-West HAC / Block BCa; Session: Per-Fight Renewal)",
+        getWindow = function() return ESFN.CombatEngine.dpsWin end,
+        getCI = function(tf, ciLevel)
+            local ce = ESFN.CombatEngine
+            if tf == "live" and (ce.lastFightDPS or 0) > 0 and not ce.inCombat then
+                return ce:GetLastFightDPSCI(ciLevel)
+            elseif tf == "session" then
+                return ce:GetSessionCombatCI("dps", ciLevel)
+            elseif tf == "alltime" or tf == "account" then
+                return nil
+            end
+            return ce.dpsWin:GetHACRateCI(1, ciLevel, true)
+        end,
+        getInputs = function(tf, b)
+            local ce = ESFN.CombatEngine
+            local fN = ce.sessionFightRenewal and ce.sessionFightRenewal.dps and ce.sessionFightRenewal.dps.n or 0
+            return {
+                { label = "Total Damage (" .. tf .. ")", value = F.ShortNumber(b.damageDealt or 0, 1) },
+                { label = "Combat Time (" .. tf .. ")", value = F.Duration(b.combatTime or 0) },
+                { label = "Last Fight DPS / Session Fights", value = string.format("%s (%d fights)", F.ShortNumber(ce.lastFightDPS or 0, 1), fN) },
+            }
+        end,
+    }),
 })
 
 M:Register({
@@ -70,10 +97,10 @@ M:Register({
         local rate, ci
         if tf == "live" or tf == "rolling5m" or tf == "rolling15m" or tf == "rolling60m" then
             rate = ce.hpsWin:GetRate(1)
-            ci = ESFN.StatsMath.RateCI(ce.hpsWin:GetBucketRates(1), ciLevel, true)
+            ci = ce.hpsWin:GetHACRateCI(1, ciLevel, true)
         elseif tf == "session" then
             rate = (b.combatTime > 0) and (b.healingDone / b.combatTime) or 0
-            ci = ce.hpsWin:GetSessionRateCI(1, ciLevel, true)
+            ci = ce:GetSessionCombatCI("hps", ciLevel)
         else
             rate = (b.combatTime > 0) and (b.healingDone / b.combatTime) or 0
             ci = nil
@@ -83,8 +110,8 @@ M:Register({
     tooltip = function(tf, _, ciLevel)
         local ce = ESFN.CombatEngine
         local b = ESFN.DataStore:GetBucket(tf)
-        local ci = (tf == "session") and ce.hpsWin:GetSessionRateCI(1, ciLevel, true) or ESFN.StatsMath.RateCI(ce.hpsWin:GetBucketRates(1), ciLevel, true)
-        local prefix = (tf == "alltime" or tf == "account") and "30s Live" or nil
+        local ci = (tf == "session") and ce:GetSessionCombatCI("hps", ciLevel) or ce.hpsWin:GetHACRateCI(1, ciLevel, true)
+        local prefix = (tf == "session") and "Per-Fight" or ((tf == "alltime" or tf == "account") and "30s Live" or nil)
         local lines = {
             { "Live 30s HPS", F.ShortNumber(ce.hpsWin:GetRate(1), 1) },
             { "Total Healing (" .. tf .. ")", F.ShortNumber(b.healingDone or 0, 1) },
@@ -94,6 +121,24 @@ M:Register({
         end
         return lines
     end,
+    inspect = M.MakeRollingInspect({
+        unitSeconds = 1,
+        unitLabel = "/s",
+        formula = "HPS = Effective Healing / Combat Time  (Live: 1s HAC / Block BCa; Session: Per-Fight Renewal)",
+        getWindow = function() return ESFN.CombatEngine.hpsWin end,
+        getCI = function(tf, ciLevel)
+            local ce = ESFN.CombatEngine
+            if tf == "session" then return ce:GetSessionCombatCI("hps", ciLevel) end
+            if tf == "alltime" or tf == "account" then return nil end
+            return ce.hpsWin:GetHACRateCI(1, ciLevel, true)
+        end,
+        getInputs = function(tf, b)
+            return {
+                { label = "Total Healing (" .. tf .. ")", value = F.ShortNumber(b.healingDone or 0, 1) },
+                { label = "Combat Time (" .. tf .. ")", value = F.Duration(b.combatTime or 0) },
+            }
+        end,
+    }),
 })
 
 M:Register({
@@ -104,10 +149,10 @@ M:Register({
         local rate, ci
         if tf == "live" or tf == "rolling5m" or tf == "rolling15m" or tf == "rolling60m" then
             rate = ce.dtpsWin:GetRate(1)
-            ci = ESFN.StatsMath.RateCI(ce.dtpsWin:GetBucketRates(1), ciLevel, true)
+            ci = ce.dtpsWin:GetHACRateCI(1, ciLevel, true)
         elseif tf == "session" then
             rate = (b.combatTime > 0) and (b.damageTaken / b.combatTime) or 0
-            ci = ce.dtpsWin:GetSessionRateCI(1, ciLevel, true)
+            ci = ce:GetSessionCombatCI("dtps", ciLevel)
         else
             rate = (b.combatTime > 0) and (b.damageTaken / b.combatTime) or 0
             ci = nil
@@ -117,8 +162,8 @@ M:Register({
     tooltip = function(tf, _, ciLevel)
         local ce = ESFN.CombatEngine
         local b = ESFN.DataStore:GetBucket(tf)
-        local ci = (tf == "session") and ce.dtpsWin:GetSessionRateCI(1, ciLevel, true) or ESFN.StatsMath.RateCI(ce.dtpsWin:GetBucketRates(1), ciLevel, true)
-        local prefix = (tf == "alltime" or tf == "account") and "30s Live" or nil
+        local ci = (tf == "session") and ce:GetSessionCombatCI("dtps", ciLevel) or ce.dtpsWin:GetHACRateCI(1, ciLevel, true)
+        local prefix = (tf == "session") and "Per-Fight" or ((tf == "alltime" or tf == "account") and "30s Live" or nil)
         local lines = {
             { "Live 30s DTPS", F.ShortNumber(ce.dtpsWin:GetRate(1), 1) },
             { "Total Damage Taken (" .. tf .. ")", F.ShortNumber(b.damageTaken or 0, 1) },
@@ -128,6 +173,24 @@ M:Register({
         end
         return lines
     end,
+    inspect = M.MakeRollingInspect({
+        unitSeconds = 1,
+        unitLabel = "/s",
+        formula = "DTPS = Damage Taken / Combat Time  (Live: 1s HAC / Block BCa; Session: Per-Fight Renewal)",
+        getWindow = function() return ESFN.CombatEngine.dtpsWin end,
+        getCI = function(tf, ciLevel)
+            local ce = ESFN.CombatEngine
+            if tf == "session" then return ce:GetSessionCombatCI("dtps", ciLevel) end
+            if tf == "alltime" or tf == "account" then return nil end
+            return ce.dtpsWin:GetHACRateCI(1, ciLevel, true)
+        end,
+        getInputs = function(tf, b)
+            return {
+                { label = "Damage Taken (" .. tf .. ")", value = F.ShortNumber(b.damageTaken or 0, 1) },
+                { label = "Combat Time (" .. tf .. ")", value = F.Duration(b.combatTime or 0) },
+            }
+        end,
+    }),
 })
 
 M:Register({
@@ -165,24 +228,24 @@ M:Register({
         local b = ESFN.DataStore:GetBucket(tf)
         local rate, ci
         if tf == "live" or tf == "rolling5m" or tf == "rolling15m" or tf == "rolling60m" then
-            rate = ce.apmWin:GetRate(60)
-            ci = ESFN.StatsMath.RateCI(ce.apmWin:GetBucketRates(60), ciLevel, true)
+            rate = ce.apmStream:GetRate(60)
+            ci = ce.apmStream:GetRateCI(60, ciLevel, true)
         elseif tf == "session" then
             rate = (b.elapsed > 0) and (b.actionsCount / b.elapsed * 60) or 0
-            ci = ce.apmWin:GetSessionRateCI(60, ciLevel, true)
+            ci = ce.apmStream:GetSessionRateCI(60, ciLevel, true)
         else
             rate = (b.elapsed > 0) and (b.actionsCount / b.elapsed * 60) or 0
             ci = nil
         end
-        return F.WithRateCI(rate, ci, showCI, "", 1), 0.35, 0.9, 1.0
+        return F.WithRateCI(rate, ci, showCI, "", 1), 0.35, 0.9, 1.0, rate
     end,
     tooltip = function(tf, _, ciLevel)
         local ce = ESFN.CombatEngine
         local b = ESFN.DataStore:GetBucket(tf)
-        local ci = (tf == "session") and ce.apmWin:GetSessionRateCI(60, ciLevel, true) or ESFN.StatsMath.RateCI(ce.apmWin:GetBucketRates(60), ciLevel, true)
+        local ci = (tf == "session") and ce.apmStream:GetSessionRateCI(60, ciLevel, true) or ce.apmStream:GetRateCI(60, ciLevel, true)
         local prefix = (tf == "alltime" or tf == "account") and "2m Live" or nil
         local lines = {
-            { "Live 2m APM", F.ShortNumber(ce.apmWin:GetRate(60), 1) },
+            { "Live 2m APM", F.ShortNumber(ce.apmStream:GetRate(60), 1) },
             { "Total Actions (" .. tf .. ")", tostring(b.actionsCount or 0) },
         }
         if ci and ci.ready then
@@ -190,6 +253,18 @@ M:Register({
         end
         return lines
     end,
+    inspect = M.MakeEventInspect({
+        unitSeconds = 60,
+        unitLabel = "/m",
+        formula = "APM = Actions Count / Elapsed Time × 60s  (Uncoalesced EventStream Renewal)",
+        getStream = function() return ESFN.CombatEngine.apmStream end,
+        getInputs = function(tf, b)
+            return {
+                { label = "Total Actions (" .. tf .. ")", value = tostring(b.actionsCount or 0) },
+                { label = "Elapsed Time (" .. tf .. ")", value = F.Duration(b.elapsed or 0) },
+            }
+        end,
+    }),
 })
 
 M:Register({

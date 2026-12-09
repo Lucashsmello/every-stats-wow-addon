@@ -15,8 +15,7 @@ local GATHER_SPELLS = {
 }
 
 function ProfessionsEngine:Init()
-    self.nodesWin15m = ESFN.RollingWindow.New(900, 60)
-    self.nodesWin60m = ESFN.RollingWindow.New(3600, 120)
+    self.nodesStream = ESFN.EventStream.New(3600, 1.5)
     self._bagScanQueued = false
 
     ESFN.EventBus:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED", function(unit, _, spellID)
@@ -28,8 +27,7 @@ function ProfessionsEngine:Init()
             ESFN.DataStore:AddScalar("nodesGatheredTotal", 1)
             ESFN.DataStore:AddMapCount("nodesGathered", gType, 1)
             ESFN.DataStore:AddScalar("skillAttempts", 1)
-            self.nodesWin15m:Add(1)
-            self.nodesWin60m:Add(1)
+            self.nodesStream:Add(1)
         end
     end)
 
@@ -49,8 +47,7 @@ function ProfessionsEngine:Init()
 end
 
 function ProfessionsEngine:ResetRolling()
-    if self.nodesWin15m then self.nodesWin15m:Reset() end
-    if self.nodesWin60m then self.nodesWin60m:Reset() end
+    if self.nodesStream then self.nodesStream:Reset() end
 end
 
 function ProfessionsEngine:QueueBagScan()

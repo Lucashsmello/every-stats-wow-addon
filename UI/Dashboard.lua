@@ -84,6 +84,13 @@ function Dashboard:CreateFrame()
     end, { style = "danger" })
     resetBtn:SetPoint("RIGHT", ciBtn, "LEFT", -6, 0)
 
+    local inspectBtn = makeButton(f, "Inspect", 68, 22, function()
+        if ESFN.MetricInspector then
+            ESFN.MetricInspector:Open(nil, self.activeTimeframe)
+        end
+    end)
+    inspectBtn:SetPoint("RIGHT", resetBtn, "LEFT", -6, 0)
+
     -- Timeframe bar
     f.tfButtons = {}
     local tfs = { { id = "session", label = "Session" }, { id = "alltime", label = "All-Time (Char)" }, { id = "account", label = "Account-Wide" } }
