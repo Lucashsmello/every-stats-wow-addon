@@ -84,6 +84,43 @@ function LuckEngine:ResetRolling()
     self.liveRolls = {}
 end
 
+function LuckEngine:SerializeState()
+    local crits = {}
+    for i = 1, #(self.liveCrits or {}) do
+        local c = self.liveCrits[i]
+        crits[i] = { hit = c.hit, p = c.p }
+    end
+    local rolls = {}
+    for i = 1, #(self.liveRolls or {}) do
+        local r = self.liveRolls[i]
+        rolls[i] = { val = r.val, max = r.max }
+    end
+    if #crits == 0 and #rolls == 0 then return nil end
+    return { liveCrits = crits, liveRolls = rolls }
+end
+
+function LuckEngine:RestoreState(state)
+    if type(state) ~= "table" then return end
+    if type(state.liveCrits) == "table" then
+        self.liveCrits = {}
+        for i = 1, #state.liveCrits do
+            local c = state.liveCrits[i]
+            if type(c) == "table" and type(c.hit) == "number" and type(c.p) == "number" then
+                self.liveCrits[#self.liveCrits + 1] = { hit = c.hit, p = c.p }
+            end
+        end
+    end
+    if type(state.liveRolls) == "table" then
+        self.liveRolls = {}
+        for i = 1, #state.liveRolls do
+            local r = state.liveRolls[i]
+            if type(r) == "table" and type(r.val) == "number" then
+                self.liveRolls[#self.liveRolls + 1] = { val = r.val, max = r.max or 100 }
+            end
+        end
+    end
+end
+
 function LuckEngine:RefreshCritCache()
     if GetCritChance then
         local c = GetCritChance()

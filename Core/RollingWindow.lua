@@ -235,6 +235,149 @@ function RollingWindow:GetRate(unitSeconds, now, subWindowSeconds)
     return (total / elapsed) * unitSeconds
 end
 
+-- Returns an exponentially time-decayed moving rate (EWMA) per unitSeconds with the given half-life.
+-- Exact finite-horizon normalization avoids warmup inflation on brand-new sessions.
+function RollingWindow:GetExponentialRate(unitSeconds, halfLifeSeconds, now)
+    unitSeconds = unitSeconds or 3600
+    halfLifeSeconds = halfLifeSeconds or 45
+    now = now or (GetTime and GetTime() or 0)
+    self:Prune(now)
+    if not self.firstEventTime then return 0 end
+    local k = 0.6931471805599453 / math.max(1, halfLifeSeconds)
+    local elapsed = math.max(1, now - self.firstEventTime)
+    local denom = (1 - math.exp(-k * elapsed)) / k
+    if denom <= 0 then return 0 end
+    local bSec = self.bucketSeconds
+    local maxAge = halfLifeSeconds * 8
+    local weightedSum = 0
+    for idx, v in pairs(self.buckets) do
+        if v and v ~= 0 then
+            local age = now - ((idx + 0.5) * bSec)
+            if age < 0 then age = 0 end
+            if age <= maxAge then
+                weightedSum = weightedSum + v * math.exp(-k * age)
+            end
+        end
+    end
+    if weightedSum == 0 then return 0 end
+    return (weightedSum / denom) * unitSeconds
+end
+
+-- Serializes this RollingWindow into a SavedVariables-safe table using relative bucket offsets.
+function RollingWindow:Serialize(now)
+    now = now or (GetTime and GetTime() or 0)
+    self:Prune(now)
+    if not self.firstEventTime then return nil end
+
+    local currentIdx = math.floor(now / self.bucketSeconds)
+    local buckets = {}
+    for idx, v in pairs(self.buckets) do
+        if v and v ~= 0 then
+            buckets[#buckets + 1] = { idx - currentIdx, v }
+        end
+    end
+
+    local h = self.sessionHAC
+    local curBlock = math.floor(now / h.blockSeconds)
+    local hacBlocks = {}
+    for bIdx, v in pairs(self._hacBlocks) do
+        if v and v ~= 0 then
+            hacBlocks[#hacBlocks + 1] = { bIdx - curBlock, v }
+        end
+    end
+
+    local w = self.sessionWelford
+    return {
+        bSec = self.bucketSeconds,
+        wSec = self.windowSeconds,
+        sbSec = self.sessionBlockSeconds,
+        firstRel = self.firstEventTime - now,
+        buckets = buckets,
+        hacBlocks = hacBlocks,
+        welford = {
+            n = w.n or 0,
+            mean = w.mean or 0,
+            m2 = w.m2 or 0,
+            nextCloseOff = w.nextCloseIdx and (w.nextCloseIdx - currentIdx) or nil,
+        },
+        hac = {
+            blockSeconds = h.blockSeconds,
+            n = h.n or 0,
+            sum = h.sum or 0,
+            sumSq = h.sumSq or 0,
+            sumLag1 = h.sumLag1 or 0,
+            sumLag2 = h.sumLag2 or 0,
+            prev1 = h.prev1,
+            prev2 = h.prev2,
+            nextBlockOff = h.nextBlockIdx and (h.nextBlockIdx - curBlock) or nil,
+        },
+    }
+end
+
+-- Restores a serialized RollingWindow, shifting timestamps back by wallDelta seconds (offline/reload time).
+function RollingWindow:Restore(data, now, wallDelta)
+    if type(data) ~= "table" then return end
+    if data.bSec and data.bSec ~= self.bucketSeconds then return end
+    now = now or (GetTime and GetTime() or 0)
+    wallDelta = math.max(0, wallDelta or 0)
+    self:Reset()
+    if type(data.firstRel) ~= "number" then return end
+
+    local anchorNow = now - wallDelta
+    self.firstEventTime = anchorNow + data.firstRel
+
+    local anchorIdx = math.floor(anchorNow / self.bucketSeconds)
+    if type(data.buckets) == "table" then
+        for i = 1, #data.buckets do
+            local pair = data.buckets[i]
+            if type(pair) == "table" and type(pair[1]) == "number" and type(pair[2]) == "number" then
+                local idx = anchorIdx + pair[1]
+                self.buckets[idx] = (self.buckets[idx] or 0) + pair[2]
+            end
+        end
+    end
+
+    local h = self.sessionHAC
+    local anchorBlock = math.floor(anchorNow / h.blockSeconds)
+    if type(data.hacBlocks) == "table" then
+        for i = 1, #data.hacBlocks do
+            local pair = data.hacBlocks[i]
+            if type(pair) == "table" and type(pair[1]) == "number" and type(pair[2]) == "number" then
+                local bIdx = anchorBlock + pair[1]
+                self._hacBlocks[bIdx] = (self._hacBlocks[bIdx] or 0) + pair[2]
+            end
+        end
+    end
+
+    if type(data.welford) == "table" then
+        local dw = data.welford
+        self.sessionWelford = {
+            n = dw.n or 0,
+            mean = dw.mean or 0,
+            m2 = dw.m2 or 0,
+            nextCloseIdx = dw.nextCloseOff and (anchorIdx + dw.nextCloseOff) or nil,
+        }
+    end
+
+    if type(data.hac) == "table" then
+        local dh = data.hac
+        self.sessionHAC = {
+            blockSeconds = h.blockSeconds,
+            n = dh.n or 0,
+            sum = dh.sum or 0,
+            sumSq = dh.sumSq or 0,
+            sumLag1 = dh.sumLag1 or 0,
+            sumLag2 = dh.sumLag2 or 0,
+            prev1 = dh.prev1,
+            prev2 = dh.prev2,
+            nextBlockIdx = dh.nextBlockOff and (anchorBlock + dh.nextBlockOff) or nil,
+        }
+    end
+
+    self._cacheToken = {}
+    self:Prune(now)
+end
+
 -- Returns an array of per-bucket rates (scaled to unitSeconds) across complete/majority buckets in subWindowSeconds.
 -- Excludes partial boundary buckets (<50% covered) at BOTH start and end when other buckets exist.
 function RollingWindow:GetBucketRates(unitSeconds, now, subWindowSeconds)

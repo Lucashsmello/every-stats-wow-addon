@@ -93,6 +93,7 @@ if frame then
         if ESFN.PvPEngine then ESFN.PvPEngine:Init() end
         if ESFN.ProfessionsEngine then ESFN.ProfessionsEngine:Init() end
         if ESFN.SocialQuirkyEngine then ESFN.SocialQuirkyEngine:Init() end
+        if ESFN.DataStore and ESFN.DataStore.RestoreRunningState then ESFN.DataStore:RestoreRunningState() end
         if ESFN.PanelManager then ESFN.PanelManager:Init() end
         if ESFN.Dashboard then ESFN.Dashboard:Init() end
         if ESFN.MetricInspector then ESFN.MetricInspector:Init() end

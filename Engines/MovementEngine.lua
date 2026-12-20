@@ -65,6 +65,52 @@ function MovementEngine:ResetRolling()
     self.movingSpeedHAC = { n = 0, sum = 0, sumSq = 0, sumLag1 = 0, sumLag2 = 0, prev1 = nil, prev2 = nil, bucketIdx = nil, bucketDist = 0, bucketTime = 0 }
 end
 
+function MovementEngine:SerializeState(now)
+    local h = self.movingSpeedHAC
+    return {
+        jumpStream = self.jumpStream and self.jumpStream:Serialize(now) or nil,
+        speedSamples = self.speedSamples and self.speedSamples:Serialize(now) or nil,
+        speedTimeSamples = self.speedTimeSamples and self.speedTimeSamples:Serialize(now) or nil,
+        movingSpeedHAC = h and {
+            n = h.n or 0,
+            sum = h.sum or 0,
+            sumSq = h.sumSq or 0,
+            sumLag1 = h.sumLag1 or 0,
+            sumLag2 = h.sumLag2 or 0,
+            prev1 = h.prev1,
+            prev2 = h.prev2,
+        } or nil,
+    }
+end
+
+function MovementEngine:RestoreState(state, now, wallDelta)
+    if type(state) ~= "table" then return end
+    if self.jumpStream and state.jumpStream then
+        self.jumpStream:Restore(state.jumpStream, now, wallDelta)
+    end
+    if self.speedSamples and state.speedSamples then
+        self.speedSamples:Restore(state.speedSamples, now, wallDelta)
+    end
+    if self.speedTimeSamples and state.speedTimeSamples then
+        self.speedTimeSamples:Restore(state.speedTimeSamples, now, wallDelta)
+    end
+    if type(state.movingSpeedHAC) == "table" then
+        local dh = state.movingSpeedHAC
+        self.movingSpeedHAC = {
+            n = dh.n or 0,
+            sum = dh.sum or 0,
+            sumSq = dh.sumSq or 0,
+            sumLag1 = dh.sumLag1 or 0,
+            sumLag2 = dh.sumLag2 or 0,
+            prev1 = dh.prev1,
+            prev2 = dh.prev2,
+            bucketIdx = nil,
+            bucketDist = 0,
+            bucketTime = 0,
+        }
+    end
+end
+
 function MovementEngine:_FlushMovingSpeedBucket(currentIdx)
     local h = self.movingSpeedHAC
     if not h or not h.bucketIdx or h.bucketIdx == currentIdx then return end

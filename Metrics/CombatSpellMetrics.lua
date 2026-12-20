@@ -14,7 +14,7 @@ M:Register({
                 rate = ce.lastFightDPS
                 ci = ce:GetLastFightDPSCI(ciLevel)
             else
-                rate = ce.dpsWin:GetRate(1)
+                rate = ce.dpsWin:GetExponentialRate(1, ce.LIVE_HALF_LIFE or 6)
                 ci = ce.dpsWin:GetHACRateCI(1, ciLevel, true)
             end
         elseif tf == "rolling5m" or tf == "rolling15m" or tf == "rolling60m" then
@@ -50,6 +50,7 @@ M:Register({
         local dmg = b.damageDealt or 0
         local lines = {
             { "Last Fight DPS", F.ShortNumber(ce.lastFightDPS or 0, 1) },
+            { "Live DPS (EWMA t½=6s)", F.ShortNumber(ce.dpsWin:GetExponentialRate(1, ce.LIVE_HALF_LIFE or 6), 1) },
             { "Live 30s DPS", F.ShortNumber(ce.dpsWin:GetRate(1), 1) },
             { "Combat DPS (" .. tf .. ")", cbt > 0 and F.ShortNumber(dmg / cbt, 1) or "0" },
             { "Total Damage (" .. tf .. ")", F.ShortNumber(dmg, 1) },
@@ -95,7 +96,10 @@ M:Register({
         local ce = ESFN.CombatEngine
         local b = ESFN.DataStore:GetBucket(tf)
         local rate, ci
-        if tf == "live" or tf == "rolling5m" or tf == "rolling15m" or tf == "rolling60m" then
+        if tf == "live" then
+            rate = ce.hpsWin:GetExponentialRate(1, ce.LIVE_HALF_LIFE or 6)
+            ci = ce.hpsWin:GetHACRateCI(1, ciLevel, true)
+        elseif tf == "rolling5m" or tf == "rolling15m" or tf == "rolling60m" then
             rate = ce.hpsWin:GetRate(1)
             ci = ce.hpsWin:GetHACRateCI(1, ciLevel, true)
         elseif tf == "session" then
@@ -113,6 +117,7 @@ M:Register({
         local ci = (tf == "session") and ce:GetSessionCombatCI("hps", ciLevel) or ce.hpsWin:GetHACRateCI(1, ciLevel, true)
         local prefix = (tf == "session") and "Per-Fight" or ((tf == "alltime" or tf == "account") and "30s Live" or nil)
         local lines = {
+            { "Live HPS (EWMA t½=6s)", F.ShortNumber(ce.hpsWin:GetExponentialRate(1, ce.LIVE_HALF_LIFE or 6), 1) },
             { "Live 30s HPS", F.ShortNumber(ce.hpsWin:GetRate(1), 1) },
             { "Total Healing (" .. tf .. ")", F.ShortNumber(b.healingDone or 0, 1) },
         }
@@ -147,7 +152,10 @@ M:Register({
         local ce = ESFN.CombatEngine
         local b = ESFN.DataStore:GetBucket(tf)
         local rate, ci
-        if tf == "live" or tf == "rolling5m" or tf == "rolling15m" or tf == "rolling60m" then
+        if tf == "live" then
+            rate = ce.dtpsWin:GetExponentialRate(1, ce.LIVE_HALF_LIFE or 6)
+            ci = ce.dtpsWin:GetHACRateCI(1, ciLevel, true)
+        elseif tf == "rolling5m" or tf == "rolling15m" or tf == "rolling60m" then
             rate = ce.dtpsWin:GetRate(1)
             ci = ce.dtpsWin:GetHACRateCI(1, ciLevel, true)
         elseif tf == "session" then

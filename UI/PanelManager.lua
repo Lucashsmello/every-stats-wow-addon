@@ -44,6 +44,9 @@ function PanelManager:UpdateTempOverride()
             end
         end
         self:RefreshAll()
+        if ESFN.TooltipBuilder and ESFN.TooltipBuilder.RefreshActive then
+            ESFN.TooltipBuilder:RefreshActive()
+        end
     end
     self:UpdateWindowBar()
 end

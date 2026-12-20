@@ -21,6 +21,7 @@ M:Register({
     end,
     tooltip = function(tf, _, ciLevel)
         local le = ESFN.LevelingEconomyEngine
+        local rLive = le:GetXPRateAndCI("live", ciLevel)
         local r5 = le:GetXPRateAndCI("rolling5m", ciLevel)
         local r15, ci15 = le:GetXPRateAndCI("rolling15m", ciLevel)
         local r60 = le:GetXPRateAndCI("rolling60m", ciLevel)
@@ -30,6 +31,7 @@ M:Register({
         local _, activeCI = le:GetXPRateAndCI(tf, ciLevel)
         local b = ESFN.DataStore:GetBucket("session")
         local lines = {
+            { "Live XP/hr (EWMA t½=45s)", F.ShortNumber(rLive, 1) },
             { "5m Rolling XP/hr", F.ShortNumber(r5, 1) },
             { "15m Max Rolling XP/hr", F.ShortNumber(r15, 1) },
             { "60m Max Rolling XP/hr", F.ShortNumber(r60, 1) },

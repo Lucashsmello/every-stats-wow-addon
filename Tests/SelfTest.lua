@@ -469,6 +469,61 @@ function SelfTest:RunAll()
         end
     end
 
+    -- EWMA (exponential weighting) & reload persistence round-trip tests
+    do
+        local rwEwma = ESFN.RollingWindow.New(3600, 5, 30)
+        rwEwma:Add(100, 100)
+        rwEwma:Add(100, 400)
+        local rFlat = rwEwma:GetRate(3600, 405, 3600)
+        local rExp = rwEwma:GetExponentialRate(3600, 45, 405)
+        check("RollingWindow EWMA reacts strongly to recent burst", rExp > rFlat * 1.5, string.format("exp=%.1f flat=%.1f", rExp, rFlat))
+        local rExpLater = rwEwma:GetExponentialRate(3600, 45, 450)
+        check("RollingWindow EWMA decays over one half-life", rExpLater < rExp * 0.65 and rExpLater > rExp * 0.35, string.format("later=%.1f init=%.1f", rExpLater, rExp))
+
+        local rwSnap = rwEwma:Serialize(405)
+        local rwRestored = ESFN.RollingWindow.New(3600, 5, 30)
+        rwRestored:Restore(rwSnap, 1005, 5) -- simulated reload 5s later with new GetTime base
+        check("RollingWindow Serialize/Restore preserves total", approxEqual(rwRestored:GetTotal(1005, 3600), 200, 1e-4))
+        check("RollingWindow Serialize/Restore preserves sessionWelford count", rwRestored.sessionWelford.n > 0 and rwRestored.sessionWelford.n == rwEwma.sessionWelford.n)
+
+        local esEwma = ESFN.EventStream.New(3600, 0)
+        esEwma:Add(50, 100)
+        esEwma:Add(50, 400)
+        local eFlat = esEwma:GetRate(3600, 405, 3600)
+        local eExp = esEwma:GetExponentialRate(3600, 45, 405)
+        check("EventStream EWMA reacts strongly to recent burst", eExp > eFlat * 1.5, string.format("exp=%.1f flat=%.1f", eExp, eFlat))
+        local eExpLater = esEwma:GetExponentialRate(3600, 45, 450)
+        check("EventStream EWMA decays over one half-life", eExpLater < eExp * 0.65 and eExpLater > eExp * 0.35, string.format("later=%.1f init=%.1f", eExpLater, eExp))
+
+        local esSnap = esEwma:Serialize(405)
+        local esRestored = ESFN.EventStream.New(3600, 0)
+        esRestored:Restore(esSnap, 2005, 5)
+        check("EventStream Serialize/Restore preserves total", approxEqual(esRestored:GetTotal(3600, 2005), 100, 1e-4))
+        check("EventStream Serialize/Restore shifts timestamps by wallDelta", approxEqual(esRestored.rawT[esRestored.rawTail], 1995, 1e-4))
+
+        if ESFN.LevelingEconomyEngine and ESFN.LevelingEconomyEngine.xpStream and ESFN.DataStore and ESFN.DataStore.SaveRunningState then
+            local le = ESFN.LevelingEconomyEngine
+            local ds = ESFN.DataStore
+            local prevRS = ds.charDB and ds.charDB.runningState
+            local now = GetTime and GetTime() or 1000
+            le.xpStream:Add(123, now)
+            ds:SaveRunningState()
+            local savedXP = le.xpStream:GetTotal(3600, now)
+            le:ResetRolling()
+            check("ResetRolling clears xpStream before restore", le.xpStream:GetTotal(3600, now) == 0)
+            ds:RestoreRunningState()
+            check("DataStore Save/RestoreRunningState survives reload", le.xpStream:GetTotal(3600, now) >= savedXP and savedXP >= 123)
+            -- Stale (>300s) state should be skipped and cleared
+            if ds.charDB and ds.charDB.runningState then
+                ds.charDB.runningState.savedAt = (time and time() or 0) - 600
+                le:ResetRolling()
+                ds:RestoreRunningState()
+                check("RestoreRunningState ignores stale >5m state", ds.charDB.runningState == nil and le.xpStream:GetTotal(3600, now) == 0)
+                ds.charDB.runningState = prevRS
+            end
+        end
+    end
+
     local summary = string.format("SelfTest complete: |cff00ff00%d passed|r, |cffff4444%d failed|r.", passed, failed)
     if ESFN.Print then ESFN:Print(summary) else print(summary) end
     for i = 1, #failures do

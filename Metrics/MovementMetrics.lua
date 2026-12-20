@@ -146,7 +146,11 @@ M:Register({
         local b = ESFN.DataStore:GetBucket(tf)
         local me = ESFN.MovementEngine
         local jpm
-        if tf == "live" or tf == "rolling5m" or tf == "rolling15m" or tf == "rolling60m" then
+        if tf == "live" then
+            jpm = me.jumpStream:GetExponentialRate(60, 30)
+            local ci = me.jumpStream:GetRateCI(60, ciLevel, true, 60)
+            return F.WithRateCI(jpm, ci, showCI, "/m", 1), 1.0, 0.9, 0.4, jpm
+        elseif tf == "rolling5m" or tf == "rolling15m" or tf == "rolling60m" then
             jpm = me.jumpStream:GetRate(60)
             local ci = me.jumpStream:GetRateCI(60, ciLevel, true)
             return F.WithRateCI(jpm, ci, showCI, "/m", 1), 1.0, 0.9, 0.4, jpm

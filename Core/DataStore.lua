@@ -219,7 +219,56 @@ end
 function DataStore:SaveSessionTimestamp()
     if self.charDB then
         self.charDB.lastSavedAt = time and time() or 0
+        self:SaveRunningState()
         self:ArchiveCurrentSession(false)
+    end
+end
+
+local RUNNING_ENGINES = {
+    { key = "movement",    mod = "MovementEngine" },
+    { key = "leveling",    mod = "LevelingEconomyEngine" },
+    { key = "luck",        mod = "LuckEngine" },
+    { key = "combat",      mod = "CombatEngine" },
+    { key = "pvp",         mod = "PvPEngine" },
+    { key = "professions", mod = "ProfessionsEngine" },
+    { key = "social",      mod = "SocialQuirkyEngine" },
+}
+
+-- Serializes all in-memory rolling windows, EventStreams, and live trackers to charDB so they survive /reload.
+function DataStore:SaveRunningState()
+    if not self.charDB then return end
+    local now = GetTime and GetTime() or 0
+    local savedAt = time and time() or 0
+    local rs = { savedAt = savedAt }
+    for _, entry in ipairs(RUNNING_ENGINES) do
+        local eng = ESFN[entry.mod]
+        if eng and eng.SerializeState then
+            local ok, state = pcall(eng.SerializeState, eng, now)
+            if ok and state ~= nil then
+                rs[entry.key] = state
+            end
+        end
+    end
+    self.charDB.runningState = rs
+end
+
+-- Restores running rolling windows and EventStreams after /reload (within the 5-minute relog grace window).
+function DataStore:RestoreRunningState()
+    if not self.charDB or type(self.charDB.runningState) ~= "table" then return end
+    local rs = self.charDB.runningState
+    local wallNow = time and time() or 0
+    local wallDelta = (type(rs.savedAt) == "number") and math.max(0, wallNow - rs.savedAt) or 0
+    if wallDelta > 300 then
+        self.charDB.runningState = nil
+        return
+    end
+    local now = GetTime and GetTime() or 0
+    for _, entry in ipairs(RUNNING_ENGINES) do
+        local eng = ESFN[entry.mod]
+        local state = rs[entry.key]
+        if eng and eng.RestoreState and type(state) == "table" then
+            pcall(eng.RestoreState, eng, state, now, wallDelta)
+        end
     end
 end
 
@@ -309,6 +358,7 @@ function DataStore:ResetSession()
     end
     self.charDB.session = newStatBucket()
     self.charDB.session.dropTargets = savedTargets
+    self.charDB.runningState = nil
     self.session = self.charDB.session
 
     if ESFN.MovementEngine and ESFN.MovementEngine.ResetRolling then ESFN.MovementEngine:ResetRolling() end

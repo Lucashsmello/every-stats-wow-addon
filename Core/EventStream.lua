@@ -214,6 +214,147 @@ function EventStream:GetRate(unitSeconds, now, subWindowSeconds)
     return (total / elapsed) * unitSeconds
 end
 
+-- Returns an exponentially time-decayed moving rate (EWMA) per unitSeconds with the given half-life.
+-- Exact finite-horizon normalization avoids warmup inflation on brand-new sessions.
+function EventStream:GetExponentialRate(unitSeconds, halfLifeSeconds, now)
+    unitSeconds = unitSeconds or 3600
+    halfLifeSeconds = halfLifeSeconds or 45
+    now = now or (GetTime and GetTime() or 0)
+    self:Prune(now)
+    if not self.firstEventTime or self.rawTail < self.rawHead then return 0 end
+    local k = 0.6931471805599453 / math.max(1, halfLifeSeconds)
+    local elapsed = math.max(1, now - self.firstEventTime)
+    local denom = (1 - math.exp(-k * elapsed)) / k
+    if denom <= 0 then return 0 end
+    local cutoff = now - (halfLifeSeconds * 8)
+    local weightedSum = 0
+    for i = self.rawTail, self.rawHead, -1 do
+        local t = self.rawT[i]
+        if not t or t < cutoff then break end
+        local dt = math.max(0, now - t)
+        weightedSum = weightedSum + (self.rawV[i] or 0) * math.exp(-k * dt)
+    end
+    if weightedSum == 0 then return 0 end
+    return (weightedSum / denom) * unitSeconds
+end
+
+-- Serializes this EventStream into a SavedVariables-safe table using relative timestamps.
+function EventStream:Serialize(now)
+    now = now or (GetTime and GetTime() or 0)
+    self:Prune(now)
+    if not self.firstEventTime then return nil end
+
+    local raw = {}
+    for i = self.rawHead, self.rawTail do
+        local t = self.rawT[i]
+        local v = self.rawV[i]
+        if t and v ~= nil then
+            raw[#raw + 1] = { t - now, v }
+        end
+    end
+
+    local bursts = {}
+    local flushedRel = 0
+    for i = self.bHead, self.bTail do
+        local idx = #bursts + 1
+        bursts[idx] = {
+            (self.bStart[i] or now) - now,
+            (self.bEnd[i] or now) - now,
+            self.bVal[i] or 0,
+            self.bCount[i] or 1,
+        }
+        if i <= (self.sessionRenewal.flushedUpTo or 0) then
+            flushedRel = idx
+        end
+    end
+
+    local w = self.sessionRenewal
+    return {
+        wSec = self.windowSeconds,
+        cSec = self.coalesceSeconds,
+        firstRel = self.firstEventTime - now,
+        raw = raw,
+        bursts = bursts,
+        renewal = {
+            n = w.n or 0,
+            meanX = w.meanX or 0,
+            meanT = w.meanT or 0,
+            m2X = w.m2X or 0,
+            m2T = w.m2T or 0,
+            coM2XT = w.coM2XT or 0,
+            sumX = w.sumX or 0,
+            sumX2 = w.sumX2 or 0,
+            totalT = w.totalT or 0,
+            lastSealedRel = w.lastSealedTime and (w.lastSealedTime - now) or nil,
+            flushedUpTo = flushedRel,
+            allBurstCount = w.allBurstCount or 0,
+            allSumX = w.allSumX or 0,
+            allSumX2 = w.allSumX2 or 0,
+        },
+    }
+end
+
+-- Restores a serialized EventStream, shifting timestamps back by wallDelta seconds (offline/reload time).
+function EventStream:Restore(data, now, wallDelta)
+    if type(data) ~= "table" then return end
+    now = now or (GetTime and GetTime() or 0)
+    wallDelta = math.max(0, wallDelta or 0)
+    self:Reset()
+    if type(data.firstRel) ~= "number" then return end
+
+    local anchorNow = now - wallDelta
+    self.firstEventTime = anchorNow + data.firstRel
+
+    if type(data.raw) == "table" then
+        for i = 1, #data.raw do
+            local entry = data.raw[i]
+            if type(entry) == "table" and type(entry[1]) == "number" and type(entry[2]) == "number" then
+                local rt = self.rawTail + 1
+                self.rawTail = rt
+                self.rawT[rt] = anchorNow + entry[1]
+                self.rawV[rt] = entry[2]
+            end
+        end
+    end
+
+    if type(data.bursts) == "table" then
+        for i = 1, #data.bursts do
+            local b = data.bursts[i]
+            if type(b) == "table" and type(b[1]) == "number" and type(b[2]) == "number" then
+                local bt = self.bTail + 1
+                self.bTail = bt
+                self.bStart[bt] = anchorNow + b[1]
+                self.bEnd[bt] = anchorNow + b[2]
+                self.bVal[bt] = b[3] or 0
+                self.bCount[bt] = b[4] or 1
+            end
+        end
+    end
+
+    if type(data.renewal) == "table" then
+        local dw = data.renewal
+        self.sessionRenewal = {
+            n = dw.n or 0,
+            meanX = dw.meanX or 0,
+            meanT = dw.meanT or 0,
+            m2X = dw.m2X or 0,
+            m2T = dw.m2T or 0,
+            coM2XT = dw.coM2XT or 0,
+            sumX = dw.sumX or 0,
+            sumX2 = dw.sumX2 or 0,
+            totalT = dw.totalT or 0,
+            lastSealedTime = dw.lastSealedRel and (anchorNow + dw.lastSealedRel) or nil,
+            flushedUpTo = dw.flushedUpTo or 0,
+            allBurstCount = dw.allBurstCount or 0,
+            allSumX = dw.allSumX or 0,
+            allSumX2 = dw.allSumX2 or 0,
+        }
+    end
+
+    self._cacheToken = {}
+    self:Prune(now)
+end
+
 -- Returns renewal pairs ({ dt, val, count, censored }), fallback burst values, elapsed, rawCount, burstCount, tailGap
 function EventStream:GetRenewalPairs(subWindowSeconds, now)
     now = now or (GetTime and GetTime() or 0)

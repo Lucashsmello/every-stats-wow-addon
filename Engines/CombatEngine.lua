@@ -1,6 +1,7 @@
 local _, ESFN = ...
 
 local CombatEngine = {}
+CombatEngine.LIVE_HALF_LIFE = 6 -- seconds (exponential decay for live DPS/HPS/DTPS)
 ESFN.CombatEngine = CombatEngine
 
 local function newFightRenewal()
@@ -238,9 +239,81 @@ function CombatEngine:ResetRolling()
     self.pendingMeterSessions = {}
     self.meterActiveForType = {}
     self._lastAttackerIsPlayer = false
+    self.lastFightDPS = 0
+    self.lastFightHPS = 0
+    self.lastFightDTPS = 0
+    self.lastFightDuration = nil
     self.lastFightDPSBuckets = nil
     self.lastFightHPSBuckets = nil
     self.lastFightDTPSBuckets = nil
+end
+
+local function copyRenewal(src)
+    if type(src) ~= "table" then return newFightRenewal() end
+    return {
+        n = src.n or 0,
+        meanX = src.meanX or 0,
+        meanT = src.meanT or 0,
+        m2X = src.m2X or 0,
+        m2T = src.m2T or 0,
+        coM2XT = src.coM2XT or 0,
+        sumX = src.sumX or 0,
+        sumX2 = src.sumX2 or 0,
+        totalT = src.totalT or 0,
+    }
+end
+
+local function copyNumberArray(src)
+    if type(src) ~= "table" or #src == 0 then return nil end
+    local out = {}
+    for i = 1, #src do
+        out[i] = src[i]
+    end
+    return out
+end
+
+function CombatEngine:SerializeState(now)
+    local sfr = self.sessionFightRenewal or {}
+    return {
+        dpsWin = self.dpsWin and self.dpsWin:Serialize(now) or nil,
+        hpsWin = self.hpsWin and self.hpsWin:Serialize(now) or nil,
+        dtpsWin = self.dtpsWin and self.dtpsWin:Serialize(now) or nil,
+        apmStream = self.apmStream and self.apmStream:Serialize(now) or nil,
+        sessionFightRenewal = {
+            dps = copyRenewal(sfr.dps),
+            hps = copyRenewal(sfr.hps),
+            dtps = copyRenewal(sfr.dtps),
+        },
+        lastFightDPS = self.lastFightDPS or 0,
+        lastFightHPS = self.lastFightHPS or 0,
+        lastFightDTPS = self.lastFightDTPS or 0,
+        lastFightDuration = self.lastFightDuration,
+        lastFightDPSBuckets = copyNumberArray(self.lastFightDPSBuckets),
+        lastFightHPSBuckets = copyNumberArray(self.lastFightHPSBuckets),
+        lastFightDTPSBuckets = copyNumberArray(self.lastFightDTPSBuckets),
+    }
+end
+
+function CombatEngine:RestoreState(state, now, wallDelta)
+    if type(state) ~= "table" then return end
+    if self.dpsWin and state.dpsWin then self.dpsWin:Restore(state.dpsWin, now, wallDelta) end
+    if self.hpsWin and state.hpsWin then self.hpsWin:Restore(state.hpsWin, now, wallDelta) end
+    if self.dtpsWin and state.dtpsWin then self.dtpsWin:Restore(state.dtpsWin, now, wallDelta) end
+    if self.apmStream and state.apmStream then self.apmStream:Restore(state.apmStream, now, wallDelta) end
+    if type(state.sessionFightRenewal) == "table" then
+        self.sessionFightRenewal = {
+            dps = copyRenewal(state.sessionFightRenewal.dps),
+            hps = copyRenewal(state.sessionFightRenewal.hps),
+            dtps = copyRenewal(state.sessionFightRenewal.dtps),
+        }
+    end
+    self.lastFightDPS = state.lastFightDPS or 0
+    self.lastFightHPS = state.lastFightHPS or 0
+    self.lastFightDTPS = state.lastFightDTPS or 0
+    self.lastFightDuration = state.lastFightDuration
+    self.lastFightDPSBuckets = copyNumberArray(state.lastFightDPSBuckets)
+    self.lastFightHPSBuckets = copyNumberArray(state.lastFightHPSBuckets)
+    self.lastFightDTPSBuckets = copyNumberArray(state.lastFightDTPSBuckets)
 end
 
 function CombatEngine:RecordFightSample(channel, duration, total)

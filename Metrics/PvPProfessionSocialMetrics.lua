@@ -12,7 +12,10 @@ M:Register({
         local pe = ESFN.PvPEngine
         local b = ESFN.DataStore:GetBucket(tf)
         local rate, ci
-        if tf == "rolling5m" or tf == "rolling15m" or tf == "rolling60m" or tf == "live" then
+        if tf == "live" then
+            rate = pe.honorStream:GetExponentialRate(3600, ESFN.LevelingEconomyEngine.LIVE_HALF_LIFE)
+            ci = pe.honorStream:GetRateCI(3600, ciLevel, true, 120)
+        elseif tf == "rolling5m" or tf == "rolling15m" or tf == "rolling60m" then
             local subWin = ESFN.LevelingEconomyEngine.TimeframeToSeconds(tf)
             rate = pe.honorStream:GetRate(3600, nil, subWin)
             ci = pe.honorStream:GetRateCI(3600, ciLevel, true, subWin)
@@ -115,7 +118,10 @@ M:Register({
         local pe = ESFN.ProfessionsEngine
         local b = ESFN.DataStore:GetBucket(tf)
         local rate, ci
-        if tf == "rolling5m" or tf == "rolling15m" or tf == "rolling60m" or tf == "live" then
+        if tf == "live" then
+            rate = pe.nodesStream:GetExponentialRate(3600, ESFN.LevelingEconomyEngine.LIVE_HALF_LIFE)
+            ci = pe.nodesStream:GetRateCI(3600, ciLevel, true, 120)
+        elseif tf == "rolling5m" or tf == "rolling15m" or tf == "rolling60m" then
             local subWin = ESFN.LevelingEconomyEngine.TimeframeToSeconds(tf)
             rate = pe.nodesStream:GetRate(3600, nil, subWin)
             ci = pe.nodesStream:GetRateCI(3600, ciLevel, true, subWin)
@@ -262,7 +268,9 @@ M:Register({
     format = function(tf)
         local b = ESFN.DataStore:GetBucket(tf)
         local rate
-        if tf == "live" or tf == "rolling5m" or tf == "rolling15m" then
+        if tf == "live" then
+            rate = ESFN.SocialQuirkyEngine.chatStream:GetExponentialRate(60, ESFN.LevelingEconomyEngine.LIVE_HALF_LIFE)
+        elseif tf == "rolling5m" or tf == "rolling15m" then
             local subWin = (tf == "rolling15m") and 900 or 300
             rate = ESFN.SocialQuirkyEngine.chatStream:GetRate(60, nil, subWin)
         else

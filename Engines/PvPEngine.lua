@@ -54,3 +54,15 @@ end
 function PvPEngine:ResetRolling()
     if self.honorStream then self.honorStream:Reset() end
 end
+
+function PvPEngine:SerializeState(now)
+    if not self.honorStream then return nil end
+    return { honorStream = self.honorStream:Serialize(now) }
+end
+
+function PvPEngine:RestoreState(state, now, wallDelta)
+    if type(state) ~= "table" then return end
+    if self.honorStream and state.honorStream then
+        self.honorStream:Restore(state.honorStream, now, wallDelta)
+    end
+end

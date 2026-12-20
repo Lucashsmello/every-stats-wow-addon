@@ -50,6 +50,18 @@ function ProfessionsEngine:ResetRolling()
     if self.nodesStream then self.nodesStream:Reset() end
 end
 
+function ProfessionsEngine:SerializeState(now)
+    if not self.nodesStream then return nil end
+    return { nodesStream = self.nodesStream:Serialize(now) }
+end
+
+function ProfessionsEngine:RestoreState(state, now, wallDelta)
+    if type(state) ~= "table" then return end
+    if self.nodesStream and state.nodesStream then
+        self.nodesStream:Restore(state.nodesStream, now, wallDelta)
+    end
+end
+
 function ProfessionsEngine:QueueBagScan()
     if self._bagScanQueued then return end
     self._bagScanQueued = true

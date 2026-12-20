@@ -318,6 +318,28 @@ function LevelingEconomyEngine:ResetRolling()
     self.goldWin:Reset()
 end
 
+function LevelingEconomyEngine:SerializeState(now)
+    return {
+        xpStream = self.xpStream and self.xpStream:Serialize(now) or nil,
+        mobXpStream = self.mobXpStream and self.mobXpStream:Serialize(now) or nil,
+        questXpStream = self.questXpStream and self.questXpStream:Serialize(now) or nil,
+        killsStream = self.killsStream and self.killsStream:Serialize(now) or nil,
+        lootValStream = self.lootValStream and self.lootValStream:Serialize(now) or nil,
+        repStream = self.repStream and self.repStream:Serialize(now) or nil,
+        consumableStream = self.consumableStream and self.consumableStream:Serialize(now) or nil,
+        goldWin = self.goldWin and self.goldWin:Serialize(now) or nil,
+    }
+end
+
+function LevelingEconomyEngine:RestoreState(state, now, wallDelta)
+    if type(state) ~= "table" then return end
+    for _, key in ipairs({ "xpStream", "mobXpStream", "questXpStream", "killsStream", "lootValStream", "repStream", "consumableStream", "goldWin" }) do
+        if self[key] and state[key] then
+            self[key]:Restore(state[key], now, wallDelta)
+        end
+    end
+end
+
 function LevelingEconomyEngine:RecordMobKill(mobName)
     if not mobName or mobName == "" then return end
     self._lastKillKey = mobName
@@ -411,15 +433,22 @@ function LevelingEconomyEngine:TickDowntimeAndDurability(dt)
     self.lastDurabilityRatio = curRatio
 end
 
+LevelingEconomyEngine.LIVE_HALF_LIFE = 45 -- seconds (tau ~= 65s exponential decay for "live")
+
 function LevelingEconomyEngine.TimeframeToSeconds(tf)
-    if tf == "rolling5m" or tf == "live" then return 300 end
+    if tf == "live" then return 60 end
+    if tf == "rolling5m" then return 300 end
     if tf == "rolling60m" then return 3600 end
     return 900
 end
 
 local function evalEventRateAndCI(stream, scalarKey, timeframe, ciLevel)
     local level = ciLevel or (ESFN.ProfileManager and ESFN.ProfileManager:GetCILevel()) or 95
-    if timeframe == "rolling5m" or timeframe == "live" or timeframe == "rolling15m" or timeframe == "rolling60m" then
+    if timeframe == "live" then
+        local rate = stream:GetExponentialRate(3600, LevelingEconomyEngine.LIVE_HALF_LIFE)
+        local ci = stream:GetRateCI(3600, level, true, 120)
+        return rate, ci
+    elseif timeframe == "rolling5m" or timeframe == "rolling15m" or timeframe == "rolling60m" then
         local winSec = LevelingEconomyEngine.TimeframeToSeconds(timeframe)
         local rate = stream:GetRate(3600, nil, winSec)
         local ci = stream:GetRateCI(3600, level, true, winSec)
@@ -462,7 +491,11 @@ end
 
 function LevelingEconomyEngine:GetGoldRateAndCI(timeframe, ciLevel)
     local level = ciLevel or (ESFN.ProfileManager and ESFN.ProfileManager:GetCILevel()) or 95
-    if timeframe == "rolling5m" or timeframe == "live" or timeframe == "rolling15m" or timeframe == "rolling60m" then
+    if timeframe == "live" then
+        local rate = self.goldWin:GetExponentialRate(3600, LevelingEconomyEngine.LIVE_HALF_LIFE)
+        local ci = self.goldWin:GetHACRateCI(3600, level, false, 120)
+        return rate, ci
+    elseif timeframe == "rolling5m" or timeframe == "rolling15m" or timeframe == "rolling60m" then
         local winSec = LevelingEconomyEngine.TimeframeToSeconds(timeframe)
         local rate = self.goldWin:GetRate(3600, nil, winSec)
         local ci = self.goldWin:GetHACRateCI(3600, level, false, winSec)

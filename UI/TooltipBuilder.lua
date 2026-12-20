@@ -8,9 +8,7 @@ if modFrame then
     modFrame:RegisterEvent("MODIFIER_STATE_CHANGED")
     modFrame:SetScript("OnEvent", function(_, _, key)
         if key == "LCTRL" or key == "RCTRL" then
-            if TooltipBuilder.activeOwner and GameTooltip and GameTooltip:IsShown() and GameTooltip:IsOwned(TooltipBuilder.activeOwner) then
-                TooltipBuilder:ShowForSlot(TooltipBuilder.activeOwner, TooltipBuilder.activeSlot, TooltipBuilder.activePanelName)
-            end
+            TooltipBuilder:RefreshActive()
         end
     end)
 end
@@ -67,6 +65,7 @@ local function showRawDataTooltip(def, tf, ciLevel, panelName)
     GameTooltip:AddLine(" ")
     GameTooltip:AddLine("|cff888888Panel: " .. tostring(panelName or "") .. "|r")
     GameTooltip:AddLine("|cff00ff00Release Ctrl:|r Normal Tooltip   |cff00ff00Ctrl+Click:|r Full Inspector", 0.7, 0.7, 0.7, true)
+    GameTooltip:AddLine("|cffffd100Hold Shift:|r Temp Session Timeframe   |cffffd100Hold Alt:|r Temp Custom Timeframe", 0.75, 0.85, 0.95, true)
 end
 
 function TooltipBuilder:ShowForSlot(ownerFrame, slot, panelName)
@@ -133,7 +132,14 @@ function TooltipBuilder:ShowForSlot(ownerFrame, slot, panelName)
     GameTooltip:AddLine("|cff888888Panel: " .. tostring(panelName or "") .. "|r")
     GameTooltip:AddLine("|cff00ff00Left-Click:|r Dashboard   |cff00ff00Right-Click:|r Configure   |cff00ff00Ctrl+Click:|r Inspector", 0.7, 0.7, 0.7, true)
     GameTooltip:AddLine("|cffffd100Hold Ctrl:|r View Raw Data & CI Math", 0.75, 0.85, 0.95, true)
+    GameTooltip:AddLine("|cffffd100Hold Shift:|r Temp Session Timeframe   |cffffd100Hold Alt:|r Temp Custom Timeframe", 0.75, 0.85, 0.95, true)
     GameTooltip:Show()
+end
+
+function TooltipBuilder:RefreshActive()
+    if self.activeOwner and GameTooltip and GameTooltip:IsShown() and GameTooltip:IsOwned(self.activeOwner) then
+        self:ShowForSlot(self.activeOwner, self.activeSlot, self.activePanelName)
+    end
 end
 
 function TooltipBuilder:Hide()

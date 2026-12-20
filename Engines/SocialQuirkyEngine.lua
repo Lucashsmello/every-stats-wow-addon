@@ -94,6 +94,18 @@ function SocialQuirkyEngine:ResetRolling()
     self._lastHeatmapDeaths = 0
 end
 
+function SocialQuirkyEngine:SerializeState(now)
+    if not self.chatStream then return nil end
+    return { chatStream = self.chatStream:Serialize(now) }
+end
+
+function SocialQuirkyEngine:RestoreState(state, now, wallDelta)
+    if type(state) ~= "table" then return end
+    if self.chatStream and state.chatStream then
+        self.chatStream:Restore(state.chatStream, now, wallDelta)
+    end
+end
+
 function SocialQuirkyEngine:Tick(dt)
     local ds = ESFN.DataStore
     if IsInRaid and IsInRaid() then
