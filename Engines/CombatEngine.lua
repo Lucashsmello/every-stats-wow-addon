@@ -147,7 +147,9 @@ function CombatEngine:Init()
         local ds = ESFN.DataStore
         self._lastSpellName = spellName
         ds:AddMapCount("spellsUsed", spellName, 1)
-        self:RecordAction()
+        if not self:IsAutoActionSpell(spellID) then
+            self:RecordAction()
+        end
 
         -- Mark GCD active window (~1.5s standard classic GCD)
         local now = GetTime and GetTime() or 0
@@ -336,6 +338,37 @@ function CombatEngine:GetLastFightDPSCI(ciLevel)
         return { value = self.lastFightDPS or 0, low = self.lastFightDPS or 0, high = self.lastFightDPS or 0, margin = 0, std = 0, n = self.lastFightDPSBuckets and #self.lastFightDPSBuckets or 0, level = ciLevel or 95, ready = false, method = "hac_t" }
     end
     return ESFN.StatsMath.HACRateCI(self.lastFightDPSBuckets, 1, ciLevel, true, self.lastFightDPSBuckets, "lastfight")
+end
+
+local AUTO_ACTION_SPELL_IDS = {
+    [75] = true,   -- Auto Shot (Hunter ranged auto-attack)
+    [5019] = true, -- Shoot (Wand auto-repeat)
+    [6603] = true, -- Attack (Melee auto-attack)
+}
+
+function CombatEngine:IsAutoActionSpell(spellID)
+    if spellID == nil or ESFN.IsSecret(spellID) then return false end
+    if AUTO_ACTION_SPELL_IDS[spellID] then
+        return true
+    end
+    if C_Spell then
+        if C_Spell.IsAutoAttackSpell and ESFN.SafeBool(C_Spell.IsAutoAttackSpell(spellID), false) then
+            return true
+        end
+        if C_Spell.IsRangedAutoAttackSpell and ESFN.SafeBool(C_Spell.IsRangedAutoAttackSpell(spellID), false) then
+            return true
+        end
+        if C_Spell.IsAutoRepeatSpell and ESFN.SafeBool(C_Spell.IsAutoRepeatSpell(spellID), false) then
+            return true
+        end
+    end
+    if IsAutoAttackSpell and ESFN.SafeBool(IsAutoAttackSpell(spellID), false) then
+        return true
+    end
+    if IsAutoRepeatSpell and ESFN.SafeBool(IsAutoRepeatSpell(spellID), false) then
+        return true
+    end
+    return false
 end
 
 function CombatEngine:RecordAction()

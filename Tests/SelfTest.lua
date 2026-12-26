@@ -524,6 +524,27 @@ function SelfTest:RunAll()
         end
     end
 
+    -- APM auto-action spell filtering (wand Shoot, Auto Shot, melee Attack)
+    if ESFN.CombatEngine and ESFN.CombatEngine.IsAutoActionSpell then
+        local ce = ESFN.CombatEngine
+        check("IsAutoActionSpell detects Wand Shoot (5019)", ce:IsAutoActionSpell(5019) == true)
+        check("IsAutoActionSpell detects Auto Shot (75)", ce:IsAutoActionSpell(75) == true)
+        check("IsAutoActionSpell detects Melee Attack (6603)", ce:IsAutoActionSpell(6603) == true)
+        check("IsAutoActionSpell allows manual spell (133 Fireball)", ce:IsAutoActionSpell(133) == false)
+
+        if ESFN.DataStore and ESFN.DataStore.session and ESFN.EventBus and ESFN.EventBus.Fire then
+            local origCount = ESFN.DataStore.session.actionsCount or 0
+            local origLastSpell = ce._lastSpellName
+            local origGcdEnd = ce.gcdEndTime
+            ESFN.EventBus:Fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast-1", 5019)
+            ESFN.EventBus:Fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast-2", 75)
+            ESFN.EventBus:Fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast-3", 6603)
+            check("UNIT_SPELLCAST_SUCCEEDED ignores auto spells for APM actionsCount", (ESFN.DataStore.session.actionsCount or 0) == origCount)
+            ce._lastSpellName = origLastSpell
+            ce.gcdEndTime = origGcdEnd
+        end
+    end
+
     local summary = string.format("SelfTest complete: |cff00ff00%d passed|r, |cffff4444%d failed|r.", passed, failed)
     if ESFN.Print then ESFN:Print(summary) else print(summary) end
     for i = 1, #failures do
