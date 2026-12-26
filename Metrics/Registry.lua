@@ -52,8 +52,52 @@ local function parseThresholdNumber(text)
     return v
 end
 
+Registry.TIMEFRAME_BADGES = {
+    live       = { tag = "[L]",   color = "00e5ff" },
+    rolling5m  = { tag = "[5m]",  color = "66d9ff" },
+    rolling15m = { tag = "[15m]", color = "80ff80" },
+    rolling60m = { tag = "[60m]", color = "ffd100" },
+    session    = { tag = "[S]",   color = "ffb347" },
+    custom     = { tag = "[C]",   color = "33f28c" },
+    alltime    = { tag = "[All]", color = "c792ea" },
+    account    = { tag = "[Acc]", color = "ff80bf" },
+}
+
+function Registry:FormatWindowBadge(tf)
+    local info = tf and self.TIMEFRAME_BADGES[tf]
+    if not info then return "" end
+    return "|cff" .. info.color .. info.tag .. "|r"
+end
+
+function Registry:ComputeDuplicateWindowIds(metrics)
+    local seen = {}
+    local dupIds = {}
+    if type(metrics) ~= "table" then return dupIds end
+    for i = 1, #metrics do
+        local slot = metrics[i]
+        if slot and slot.id then
+            local def = self.byId[slot.id]
+            local tf = slot.timeframe or (def and def.defaultTimeframe) or "session"
+            local entry = seen[slot.id]
+            if not entry then
+                seen[slot.id] = { count = 1, tfs = { [tf] = true }, distinct = 1 }
+            else
+                entry.count = entry.count + 1
+                if not entry.tfs[tf] then
+                    entry.tfs[tf] = true
+                    entry.distinct = entry.distinct + 1
+                end
+                if entry.count >= 2 and entry.distinct >= 2 then
+                    dupIds[slot.id] = true
+                end
+            end
+        end
+    end
+    return dupIds
+end
+
 -- Evaluates a metric slot and returns: displayText, r, g, b, sparkValues, barRatio
-function Registry:Evaluate(slot, overrideTf)
+function Registry:Evaluate(slot, overrideTf, opts)
     local def = self.byId[slot.id]
     if not def then
         return "?", 1, 0.3, 0.3, nil, nil
@@ -106,10 +150,24 @@ function Registry:Evaluate(slot, overrideTf)
         label = def.shortLabel or def.name
     end
 
+    local badge = ""
+    if opts and opts.showWindowBadge and not overrideTf then
+        local configuredTf = slot.timeframe or def.defaultTimeframe or "session"
+        badge = self:FormatWindowBadge(configuredTf)
+    end
+
     if label and label ~= "" then
-        text = "|cffaaaaaa" .. label .. ":|r " .. ESFN.Formatter.Colorize(text, r or 1, g or 1, b or 1)
+        if badge ~= "" then
+            text = "|cffaaaaaa" .. label .. "|r " .. badge .. "|cffaaaaaa:|r " .. ESFN.Formatter.Colorize(text, r or 1, g or 1, b or 1)
+        else
+            text = "|cffaaaaaa" .. label .. ":|r " .. ESFN.Formatter.Colorize(text, r or 1, g or 1, b or 1)
+        end
     else
-        text = ESFN.Formatter.Colorize(text, r or 1, g or 1, b or 1)
+        if badge ~= "" then
+            text = badge .. " " .. ESFN.Formatter.Colorize(text, r or 1, g or 1, b or 1)
+        else
+            text = ESFN.Formatter.Colorize(text, r or 1, g or 1, b or 1)
+        end
     end
 
     local sparkValues = nil

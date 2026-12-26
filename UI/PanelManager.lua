@@ -157,7 +157,8 @@ function PanelManager:ApplyPanelChrome(f)
         f.editLabel:ClearAllPoints()
         local topY = f.GetTop and f:GetTop()
         local uiTop = UIParent and UIParent.GetTop and UIParent:GetTop()
-        if topY and uiTop and (uiTop - topY) < 18 then
+        local belowEdge = (topY and uiTop and (uiTop - topY) < 18)
+        if belowEdge then
             f.editLabel:SetPoint("TOPLEFT", f, "BOTTOMLEFT", 2, -2)
         else
             f.editLabel:SetPoint("BOTTOMLEFT", f, "TOPLEFT", 2, 2)
@@ -172,6 +173,23 @@ function PanelManager:ApplyPanelChrome(f)
             f.editLabel:Show()
         else
             f.editLabel:Hide()
+        end
+    end
+
+    if f.overrideBadge then
+        if overrideTf and ESFN.Metrics and ESFN.Metrics.FormatWindowBadge then
+            f.overrideBadge:ClearAllPoints()
+            local topY = f.GetTop and f:GetTop()
+            local uiTop = UIParent and UIParent.GetTop and UIParent:GetTop()
+            if topY and uiTop and (uiTop - topY) < 18 then
+                f.overrideBadge:SetPoint("TOPRIGHT", f, "BOTTOMRIGHT", -2, -2)
+            else
+                f.overrideBadge:SetPoint("BOTTOMRIGHT", f, "TOPRIGHT", -2, 2)
+            end
+            f.overrideBadge:SetText(ESFN.Metrics:FormatWindowBadge(overrideTf))
+            f.overrideBadge:Show()
+        else
+            f.overrideBadge:Hide()
         end
     end
 end
@@ -272,6 +290,15 @@ function PanelManager:CreateOrUpdatePanel(panelId, cfg)
         f.editLabel = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
         f.editLabel:SetPoint("BOTTOMLEFT", f, "TOPLEFT", 2, 2)
         f.editLabel:SetTextColor(0.0, 0.85, 1.0, 1.0)
+
+        -- Single panel-level badge shown during Shift/Alt/Window-Bar timeframe overrides
+        f.overrideBadge = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        f.overrideBadge:SetPoint("BOTTOMRIGHT", f, "TOPRIGHT", -2, 2)
+        if f.overrideBadge.SetFont then
+            local fp = ESFN:ResolveFont(cfg and cfg.style and cfg.style.font)
+            f.overrideBadge:SetFont(fp, 11, "OUTLINE")
+        end
+        f.overrideBadge:Hide()
 
         self.frames[panelId] = f
     end
@@ -460,10 +487,27 @@ function PanelManager:RefreshPanel(f)
 
     local metrics = f.cfg.metrics or {}
     local needsLayout = f._layoutDirty == true
+    local badgeMode = f.cfg.windowBadgeMode or "auto"
+    local hasOverride = (self.tempOverrideTf ~= nil)
+    local dupIds = (not hasOverride and badgeMode == "auto" and ESFN.Metrics and ESFN.Metrics.ComputeDuplicateWindowIds)
+        and ESFN.Metrics:ComputeDuplicateWindowIds(metrics) or nil
     for i = 1, #metrics do
         local btn = f.metricButtons[i]
         if btn then
-            local text, r, g, b, sparkVals, barRatio = ESFN.Metrics:Evaluate(metrics[i], self.tempOverrideTf)
+            local slot = metrics[i]
+            local showBadge = false
+            if not hasOverride then
+                if badgeMode == "always" then
+                    showBadge = true
+                elseif badgeMode == "auto" and dupIds and slot and slot.id and dupIds[slot.id] then
+                    showBadge = true
+                end
+            end
+            local text, r, g, b, sparkVals, barRatio = ESFN.Metrics:Evaluate(
+                slot,
+                self.tempOverrideTf,
+                showBadge and { showWindowBadge = true } or nil
+            )
             btn.fs:SetText(text)
             if ESFN.SparklineRenderer then
                 btn.extraWidth = ESFN.SparklineRenderer.UpdateSparkline(btn, sparkVals, r, g, b)

@@ -7,6 +7,12 @@ local LAYOUT_CYCLE = { "HORIZONTAL", "VERTICAL", "GRID", "FLOATING" }
 local VIS_CYCLE = { "ALWAYS", "IN_COMBAT", "OUT_OF_COMBAT", "NON_RESTED", "INSTANCE_ONLY" }
 local TF_CYCLE = { "live", "rolling5m", "rolling15m", "rolling60m", "session", "custom", "alltime" }
 local CI_CYCLE = { "inherit", "on", "off" }
+local BADGE_MODE_CYCLE = { "auto", "always", "off" }
+local BADGE_MODE_LABEL_KEYS = {
+    auto = "BADGE_MODE_AUTO",
+    always = "BADGE_MODE_ALWAYS",
+    off = "BADGE_MODE_OFF",
+}
 
 local function nextInCycle(list, cur)
     for i = 1, #list do
@@ -489,7 +495,7 @@ function OptionsFrame:CreateFrame()
     end)
     f.scalePlusBtn:SetPoint("LEFT", f.scaleMinusBtn, "RIGHT", 2, 0)
 
-    f.fontFamilyBtn = makeBtn(f.panelControls, "Font: Friz Quadrata", 154, 20, function()
+    f.fontFamilyBtn = makeBtn(f.panelControls, "Font: Friz Quadrata", 128, 20, function()
         local p = self:GetSelectedPanel()
         if not p then return end
         local fonts = ESFN:GetAvailableFonts()
@@ -500,7 +506,7 @@ function OptionsFrame:CreateFrame()
     end)
     f.fontFamilyBtn:SetPoint("TOPLEFT", 0, -50)
 
-    f.gridColsBtn = makeBtn(f.panelControls, "Cols: 2", 62, 20, function()
+    f.gridColsBtn = makeBtn(f.panelControls, "Cols: 2", 52, 20, function()
         local p = self:GetSelectedPanel()
         if not p then return end
         p.gridCols = ((p.gridCols or 2) % 6) + 1
@@ -509,8 +515,29 @@ function OptionsFrame:CreateFrame()
     end)
     f.gridColsBtn:SetPoint("LEFT", f.fontFamilyBtn, "RIGHT", 4, 0)
 
+    f.badgeModeBtn = makeBtn(f.panelControls, string.format(ESFN.L["BADGE_MODE_LABEL"], ESFN.L["BADGE_MODE_AUTO"]), 74, 20, function()
+        local p = self:GetSelectedPanel()
+        if not p then return end
+        p.windowBadgeMode = nextInCycle(BADGE_MODE_CYCLE, p.windowBadgeMode or "auto")
+        ESFN.ProfileManager:NotifyChange()
+        self:Refresh()
+    end)
+    f.badgeModeBtn:SetPoint("LEFT", f.gridColsBtn, "RIGHT", 4, 0)
+    f.badgeModeBtn:HookScript("OnEnter", function(selfBtn)
+        if GameTooltip then
+            GameTooltip:SetOwner(selfBtn, "ANCHOR_RIGHT")
+            GameTooltip:ClearLines()
+            GameTooltip:AddLine(ESFN.L["BADGE_MODE_TIP_TITLE"], 0, 0.85, 1)
+            GameTooltip:AddLine(ESFN.L["BADGE_MODE_TIP_BODY"], 0.9, 0.9, 0.9, true)
+            GameTooltip:Show()
+        end
+    end)
+    f.badgeModeBtn:HookScript("OnLeave", function()
+        if GameTooltip then GameTooltip:Hide() end
+    end)
+
     f.scaleLbl = f.panelControls:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    f.scaleLbl:SetPoint("LEFT", f.gridColsBtn, "RIGHT", 8, 0)
+    f.scaleLbl:SetPoint("LEFT", f.badgeModeBtn, "RIGHT", 6, 0)
     f.scaleLbl:SetText("100%")
 
     local slotScroll = CreateFrame("ScrollFrame", "ESFN_SlotListScroll", panelsView, "UIPanelScrollFrameTemplate")
@@ -1452,6 +1479,7 @@ function OptionsFrame:Refresh()
         f.enableBtn, f.layoutBtn, f.renamePanelBtn, f.delPanelBtn,
         f.visBtn, f.bgBtn, f.fontMinusBtn, f.fontPlusBtn,
         f.scaleMinusBtn, f.scalePlusBtn, f.fontFamilyBtn, f.gridColsBtn,
+        f.badgeModeBtn,
     }) do
         ESFN.SetButtonEnabled(ctrlBtn, hasPanel, 0.35)
     end
@@ -1473,6 +1501,11 @@ function OptionsFrame:Refresh()
             local isGrid = (selPanel.layout == "GRID")
             f.gridColsBtn.fs:SetText("Cols: " .. tostring(selPanel.gridCols or 2))
             ESFN.SetButtonEnabled(f.gridColsBtn, isGrid, 0.35)
+        end
+        if f.badgeModeBtn then
+            local bm = selPanel.windowBadgeMode or "auto"
+            local bmKey = BADGE_MODE_LABEL_KEYS[bm] or "BADGE_MODE_AUTO"
+            f.badgeModeBtn.fs:SetText(string.format(ESFN.L["BADGE_MODE_LABEL"], ESFN.L[bmKey]))
         end
         if f.scaleLbl then
             local sc = (selPanel.style and selPanel.style.scale) or 1.0

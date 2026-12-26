@@ -458,6 +458,44 @@ function SelfTest:RunAll()
             check("Metrics:Evaluate(slot, 'custom') uses override without mutating slot", slot.timeframe == "live" and type(customTxt) == "string" and customTxt ~= "ERR")
         end
 
+        -- Window badge tags & duplicate detection
+        if ESFN.Metrics and ESFN.Metrics.FormatWindowBadge and ESFN.Metrics.ComputeDuplicateWindowIds then
+            local expectedTfs = { "live", "rolling5m", "rolling15m", "rolling60m", "session", "custom", "alltime" }
+            local allBadgesOk = true
+            for _, tfKey in ipairs(expectedTfs) do
+                local b = ESFN.Metrics:FormatWindowBadge(tfKey)
+                if type(b) ~= "string" or b == "" or not b:find("%[.-%]") then
+                    allBadgesOk = false
+                end
+            end
+            check("Metrics:FormatWindowBadge returns tags for all 7 timeframes", allBadgesOk)
+
+            local dupDiff = ESFN.Metrics:ComputeDuplicateWindowIds({
+                { id = "xp.per_hour", timeframe = "rolling5m", label = "XP A" },
+                { id = "xp.per_hour", timeframe = "session", label = "XP B" },
+                { id = "combat.dps", timeframe = "live" },
+            })
+            check("ComputeDuplicateWindowIds flags duplicate id with distinct timeframes (ignores custom labels)", dupDiff["xp.per_hour"] == true and not dupDiff["combat.dps"])
+
+            local dupSame = ESFN.Metrics:ComputeDuplicateWindowIds({
+                { id = "xp.per_hour", timeframe = "session" },
+                { id = "xp.per_hour", timeframe = "session" },
+            })
+            check("ComputeDuplicateWindowIds ignores duplicate id with identical timeframes", not dupSame["xp.per_hour"])
+
+            local labeledTxt = ESFN.Metrics:Evaluate({ id = "xp.per_hour", timeframe = "rolling5m", label = "XP/h" }, nil, { showWindowBadge = true })
+            check("Evaluate inserts badge between label and colon", labeledTxt:find("XP/h") ~= nil and labeledTxt:find("%[5m%]") ~= nil and labeledTxt:find(":|r ") ~= nil)
+
+            local noLblTxt = ESFN.Metrics:Evaluate({ id = "xp.per_hour", timeframe = "rolling5m", labelMode = "none" }, nil, { showWindowBadge = true })
+            check("Evaluate prefixes badge when labelMode is none", noLblTxt:find("%[5m%]") ~= nil)
+
+            local ovTxt = ESFN.Metrics:Evaluate({ id = "xp.per_hour", timeframe = "rolling5m", label = "XP/h" }, "session", { showWindowBadge = true })
+            check("Evaluate hides slot badge when overrideTf is active", ovTxt:find("%[5m%]") == nil and ovTxt:find("%[S%]") == nil)
+
+            local defaultTxt = ESFN.Metrics:Evaluate({ id = "xp.per_hour", timeframe = "rolling5m", label = "XP/h" })
+            check("Evaluate omits badge by default without opts", defaultTxt:find("%[5m%]") == nil)
+        end
+
         -- Restore original customWindow and test counters
         if ds.session then ds.session.kills = prevKillsSession; if ds.session.mobsKilled then ds.session.mobsKilled["Test Kobold"] = nil end end
         if ds.lifetime then ds.lifetime.kills = prevKillsLifetime; if ds.lifetime.mobsKilled then ds.lifetime.mobsKilled["Test Kobold"] = nil end end
