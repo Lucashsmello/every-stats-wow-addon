@@ -36,9 +36,11 @@ function MovementEngine:Init()
             self.currentZone = z
             self.zoneEnteredAt = GetTime and GetTime() or 0
         end
+        self:_WakeTicker()
     end
     ESFN.EventBus:RegisterEvent("ZONE_CHANGED_NEW_AREA", onZoneChange)
     ESFN.EventBus:RegisterEvent("ZONE_CHANGED", onZoneChange)
+    ESFN.EventBus:RegisterEvent("PLAYER_MOUNT_DISPLAY_CHANGED", function() self:_WakeTicker() end)
     onZoneChange()
 
     -- Reset distanceCurrentLevel on level up
@@ -50,12 +52,25 @@ function MovementEngine:Init()
     -- Track taxi spend when taxi map opens
     ESFN.EventBus:RegisterEvent("TAXIMAP_OPENED", function()
         self.moneyBeforeTaxi = GetMoney and GetMoney() or 0
+        self:_WakeTicker()
     end)
 
-    -- 0.1s movement & activity state ticker
+    -- 0.1s movement & activity state ticker (conservatively throttles to 0.25s after >60s stationary)
+    self._idleSince = nil
+    self._tickerInterval = 0.1
     ESFN.EventBus:RegisterTicker(0.1, function(dt)
         self:Tick(dt)
     end, "MovementEngine")
+end
+
+function MovementEngine:_WakeTicker()
+    self._idleSince = nil
+    if self._tickerInterval ~= 0.1 then
+        self._tickerInterval = 0.1
+        if ESFN.EventBus and ESFN.EventBus.SetTickerInterval then
+            ESFN.EventBus:SetTickerInterval("MovementEngine", 0.1)
+        end
+    end
 end
 
 function MovementEngine:ResetRolling()
@@ -137,21 +152,50 @@ function MovementEngine:GetMovingSpeedInspectSamples(now)
     self.speedSamples:Prune(now)
     self.speedTimeSamples:Prune(now)
 
-    local keys = {}
+    local tv = self.speedTimeSamples._version or 0
+    local sv = self.speedSamples._version or 0
+    if self._speedSamplesCache and self._speedSamplesCacheIdx == curIdx and self._speedSamplesCacheTimeVer == tv and self._speedSamplesCacheSpeedVer == sv then
+        return self._speedSamplesCache
+    end
+
+    local keys = self._speedKeysScratch
+    if not keys then
+        keys = {}
+        self._speedKeysScratch = keys
+    end
+    local kCount = 0
     for idx, mvTime in pairs(self.speedTimeSamples.buckets) do
         if idx < curIdx and mvTime >= 1.0 then
-            keys[#keys + 1] = idx
+            kCount = kCount + 1
+            keys[kCount] = idx
         end
     end
-    table.sort(keys)
-    local speeds = {}
-    for i = 1, #keys do
+    for i = #keys, kCount + 1, -1 do
+        keys[i] = nil
+    end
+    if kCount > 1 then
+        table.sort(keys)
+    end
+    local speeds = self._speedSamplesCache
+    if not speeds then
+        speeds = {}
+        self._speedSamplesCache = speeds
+    end
+    local sCount = 0
+    for i = 1, kCount do
         local idx = keys[i]
         local mvTime = self.speedTimeSamples.buckets[idx] or 0
         if mvTime >= 1.0 then
-            speeds[#speeds + 1] = (self.speedSamples.buckets[idx] or 0) / mvTime
+            sCount = sCount + 1
+            speeds[sCount] = (self.speedSamples.buckets[idx] or 0) / mvTime
         end
     end
+    for i = #speeds, sCount + 1, -1 do
+        speeds[i] = nil
+    end
+    self._speedSamplesCacheIdx = curIdx
+    self._speedSamplesCacheTimeVer = tv
+    self._speedSamplesCacheSpeedVer = sv
     return speeds
 end
 
@@ -265,6 +309,23 @@ function MovementEngine:Tick(dt)
     local z = self.currentZone
     if z and z ~= "" then
         ds:AddMapCount("zones", z, dt)
+    end
+
+    -- Conservative dynamic ticker throttling: step down to 0.25s only after >60s completely stationary
+    local activeMovement = (speed ~= nil and speed > 0.05) or isFalling or isSwimming or isFlying or onTaxi
+    if activeMovement then
+        self:_WakeTicker()
+    else
+        local now = GetTime and GetTime() or 0
+        local idleSince = self._idleSince
+        if not idleSince then
+            self._idleSince = now
+        elseif (now - idleSince) > 60 and self._tickerInterval ~= 0.25 then
+            self._tickerInterval = 0.25
+            if ESFN.EventBus and ESFN.EventBus.SetTickerInterval then
+                ESFN.EventBus:SetTickerInterval("MovementEngine", 0.25)
+            end
+        end
     end
 end
 

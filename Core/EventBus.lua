@@ -7,6 +7,7 @@ local frame = CreateFrame and CreateFrame("Frame", "ESFN_EventBusFrame") or nil
 local listeners = {}
 local tickers = {}
 local initialized = false
+local pcall = pcall
 
 function EventBus:RegisterEvent(event, handler)
     -- WoW Forever 1.60.1 (12.0 engine) blocks COMBAT_LOG_EVENT_UNFILTERED for addons.
@@ -52,12 +53,24 @@ function EventBus:Fire(event, ...)
 end
 
 function EventBus:RegisterTicker(interval, handler, name)
-    table.insert(tickers, {
+    local t = {
         interval = interval or 0.5,
         elapsed = 0,
         handler = handler,
         name = name or "ticker",
-    })
+    }
+    tickers[#tickers + 1] = t
+    return t
+end
+
+function EventBus:SetTickerInterval(name, interval)
+    if not name or not interval or interval <= 0 then return end
+    for i = 1, #tickers do
+        local t = tickers[i]
+        if t.name == name and t.interval ~= interval then
+            t.interval = interval
+        end
+    end
 end
 
 if frame then

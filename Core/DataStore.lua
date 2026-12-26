@@ -201,6 +201,14 @@ function DataStore:Init()
     end
     self.customWindow = self.charDB.customWindow
     self.custom = self.customWindow.bucket
+    self.customWindowActive = self.customWindow.active == true
+    self:_SyncWriteBuckets()
+end
+
+function DataStore:_SyncWriteBuckets()
+    self._buckets3 = { self.session, self.lifetime, self.account }
+    self._buckets4 = { self.session, self.lifetime, self.account, self.customWindow and self.customWindow.bucket }
+    self.customWindowActive = self.customWindow ~= nil and self.customWindow.active == true
 end
 
 function DataStore:OnEnteringWorld(isInitialLogin, isReloadingUi)
@@ -321,14 +329,25 @@ end
 
 function DataStore:RecordHeatmapTick(dt, xpDelta, killDelta, deathDelta)
     if not self.heatmap then return end
-    local t = date and date("*t") or { wday = 1, hour = 12 }
-    local wday = t.wday or 1 -- 1=Sun .. 7=Sat
-    local hour = t.hour or 0 -- 0..23
-    self.heatmap[wday] = self.heatmap[wday] or {}
-    local cell = self.heatmap[wday][hour]
-    if not cell then
-        cell = { seconds = 0, xp = 0, kills = 0, deaths = 0 }
-        self.heatmap[wday][hour] = cell
+    local nowSec = time and time() or 0
+    local minKey = math.floor(nowSec / 60)
+    local cell = self._heatmapCell
+    if not cell or self._heatmapMinKey ~= minKey then
+        self._heatmapMinKey = minKey
+        local t = date and date("*t") or { wday = 1, hour = 12 }
+        local wday = t.wday or 1 -- 1=Sun .. 7=Sat
+        local hour = t.hour or 0 -- 0..23
+        local row = self.heatmap[wday]
+        if not row then
+            row = {}
+            self.heatmap[wday] = row
+        end
+        cell = row[hour]
+        if not cell then
+            cell = { seconds = 0, xp = 0, kills = 0, deaths = 0 }
+            row[hour] = cell
+        end
+        self._heatmapCell = cell
     end
     cell.seconds = cell.seconds + (dt or 0)
     cell.xp = cell.xp + (xpDelta or 0)
@@ -360,6 +379,7 @@ function DataStore:ResetSession()
     self.charDB.session.dropTargets = savedTargets
     self.charDB.runningState = nil
     self.session = self.charDB.session
+    self:_SyncWriteBuckets()
 
     if ESFN.MovementEngine and ESFN.MovementEngine.ResetRolling then ESFN.MovementEngine:ResetRolling() end
     if ESFN.LevelingEconomyEngine and ESFN.LevelingEconomyEngine.ResetRolling then ESFN.LevelingEconomyEngine:ResetRolling() end
@@ -422,6 +442,7 @@ function DataStore:StartCustomWindow()
     cw.startedAt = time and time() or 0
     cw.stoppedAt = nil
     self.custom = cw.bucket
+    self:_SyncWriteBuckets()
     self:NotifyCustomWindowChanged()
 end
 
@@ -429,6 +450,7 @@ function DataStore:StopCustomWindow()
     if not self.customWindow then return end
     self.customWindow.active = false
     self.customWindow.stoppedAt = time and time() or 0
+    self:_SyncWriteBuckets()
     self:NotifyCustomWindowChanged()
 end
 
@@ -451,24 +473,30 @@ function DataStore:ResetCustomWindow()
     cw.bucket = newStatBucket()
     cw.bucket.startedAt = 0
     self.custom = cw.bucket
+    self:_SyncWriteBuckets()
     self:NotifyCustomWindowChanged()
 end
 
 function DataStore:GetActiveWriteBuckets()
-    local list = { self.session, self.lifetime, self.account }
-    if self:IsCustomWindowActive() and self.customWindow and self.customWindow.bucket then
-        list[#list + 1] = self.customWindow.bucket
+    if self.customWindowActive and self._buckets4 then
+        return self._buckets4
     end
-    return list
+    if self._buckets3 then
+        return self._buckets3
+    end
+    return { self.session, self.lifetime, self.account }
 end
 
 -- Increment a numeric scalar field across session, lifetime, account, and active custom window
 function DataStore:AddScalar(field, amount)
     if not amount or amount == 0 then return end
-    self.session[field] = (self.session[field] or 0) + amount
-    self.lifetime[field] = (self.lifetime[field] or 0) + amount
-    self.account[field] = (self.account[field] or 0) + amount
-    if self:IsCustomWindowActive() and self.customWindow and self.customWindow.bucket then
+    local s = self.session
+    local l = self.lifetime
+    local a = self.account
+    s[field] = (s[field] or 0) + amount
+    l[field] = (l[field] or 0) + amount
+    a[field] = (a[field] or 0) + amount
+    if self.customWindowActive then
         local cb = self.customWindow.bucket
         cb[field] = (cb[field] or 0) + amount
     end
@@ -479,10 +507,16 @@ function DataStore:AddMapCount(mapField, key, amount)
     if not key or key == "" then return end
     amount = amount or 1
     if amount == 0 then return end
-    for _, b in ipairs(self:GetActiveWriteBuckets()) do
+    local buckets = self:GetActiveWriteBuckets()
+    for i = 1, #buckets do
+        local b = buckets[i]
         if b then
-            b[mapField] = b[mapField] or {}
-            b[mapField][key] = (b[mapField][key] or 0) + amount
+            local m = b[mapField]
+            if not m then
+                m = {}
+                b[mapField] = m
+            end
+            m[key] = (m[key] or 0) + amount
         end
     end
 end
@@ -490,7 +524,28 @@ end
 -- Ensure daily counters reset automatically at midnight (local date)
 function DataStore:EnsureToday(bucket)
     if not bucket then return end
-    local today = date and date("%Y-%m-%d") or "today"
+    local nowSec = time and time() or 0
+    if not self._cachedToday or not self._nextDayCheck or not self._lastDayCheck or nowSec >= self._nextDayCheck or nowSec < self._lastDayCheck then
+        self._lastDayCheck = nowSec
+        if date then
+            local t = date("*t", nowSec)
+            if t then
+                self._cachedToday = string.format("%04d-%02d-%02d", t.year, t.month, t.day)
+                local secsIntoDay = (t.hour or 0) * 3600 + (t.min or 0) * 60 + (t.sec or 0)
+                local rem = 86400 - secsIntoDay
+                if rem < 1 then rem = 1 end
+                -- Cap TTL at 1 hour so DST shifts never cause stale rollover timing
+                self._nextDayCheck = nowSec + math.min(rem, 3600)
+            else
+                self._cachedToday = date("%Y-%m-%d")
+                self._nextDayCheck = nowSec + 60
+            end
+        else
+            self._cachedToday = "today"
+            self._nextDayCheck = nowSec + 3600
+        end
+    end
+    local today = self._cachedToday
     if bucket.roguesDayKey ~= today then
         bucket.roguesDayKey = today
         bucket.roguesKilledToday = 0
@@ -499,15 +554,20 @@ end
 
 function DataStore:UpdatePeakRate(peakTableKey, metricKey, value)
     if not value or value <= 0 then return end
-    for _, b in ipairs(self:GetActiveWriteBuckets()) do
-        if b and b[peakTableKey] and value > (b[peakTableKey][metricKey] or 0) then
-            b[peakTableKey][metricKey] = value
+    local buckets = self:GetActiveWriteBuckets()
+    for i = 1, #buckets do
+        local b = buckets[i]
+        local pt = b and b[peakTableKey]
+        if pt and value > (pt[metricKey] or 0) then
+            pt[metricKey] = value
         end
     end
 end
 
 function DataStore:RecordRogueKill()
-    for _, b in ipairs(self:GetActiveWriteBuckets()) do
+    local buckets = self:GetActiveWriteBuckets()
+    for i = 1, #buckets do
+        local b = buckets[i]
         self:EnsureToday(b)
         b.roguesKilled = (b.roguesKilled or 0) + 1
         b.roguesKilledToday = (b.roguesKilledToday or 0) + 1

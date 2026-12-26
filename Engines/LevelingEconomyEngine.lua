@@ -266,8 +266,19 @@ function LevelingEconomyEngine:Init()
         end
     end)
 
-    -- Durability / Downtime ticker (1.0s)
+    -- Event-driven durability & downtime aura caching (zero 1Hz polling of 18 gear slots + 40 buffs!)
+    self._durabilityDirty = true
+    self._auraDirty = true
+    self._downtimeState = nil
     self.lastDurabilityRatio = self:GetAverageDurability()
+    self._durabilityDirty = false
+    self:RefreshDowntimeAuras()
+
+    ESFN.EventBus:RegisterEvent("UPDATE_INVENTORY_DURABILITY", function() self._durabilityDirty = true end)
+    ESFN.EventBus:RegisterEvent("PLAYER_REGEN_ENABLED", function() self._durabilityDirty = true end)
+    ESFN.EventBus:RegisterEvent("MERCHANT_CLOSED", function() self._durabilityDirty = true end)
+    ESFN.EventBus:RegisterUnitEvent("UNIT_AURA", "player", function() self._auraDirty = true end)
+
     ESFN.EventBus:RegisterTicker(1.0, function(dt)
         self:TickDowntimeAndDurability(dt)
     end, "LevelingEconomyEngine")
@@ -382,6 +393,44 @@ function LevelingEconomyEngine:GetAverageDurability()
     return curSum / maxSum
 end
 
+function LevelingEconomyEngine:RefreshDowntimeAuras()
+    self._auraDirty = false
+    self._downtimeState = nil
+    if C_Secrets and C_Secrets.ShouldAurasBeSecret and C_Secrets.ShouldAurasBeSecret() then
+        return
+    end
+    local shouldSkipIndex = C_Secrets and C_Secrets.ShouldUnitAuraIndexBeSecret
+    local getBuff = C_UnitAuras and C_UnitAuras.GetBuffDataByIndex
+    for i = 1, 40 do
+        if not (shouldSkipIndex and shouldSkipIndex("player", i, "HELPFUL")) then
+            local name
+            if getBuff then
+                local aura = getBuff("player", i)
+                if not aura then break end
+                if (not _G.canaccesstable or _G.canaccesstable(aura)) and not ESFN.IsSecret(aura) then
+                    name = ESFN.SafeString(aura.name, nil)
+                end
+            elseif UnitBuff then
+                local rawName = UnitBuff("player", i)
+                if not rawName then break end
+                name = ESFN.SafeString(rawName, nil)
+            else
+                break
+            end
+            if name and name ~= "" then
+                local l = name:lower()
+                if l:find("drink") or l:find("food") or l:find("refreshment") or l:find("eating") then
+                    self._downtimeState = "drink"
+                    break
+                elseif l:find("first aid") or l:find("bandage") then
+                    self._downtimeState = "bandage"
+                    break
+                end
+            end
+        end
+    end
+end
+
 function LevelingEconomyEngine:TickDowntimeAndDurability(dt)
     local ds = ESFN.DataStore
     ds:AddScalar("timeSinceBlue", dt)
@@ -389,48 +438,29 @@ function LevelingEconomyEngine:TickDowntimeAndDurability(dt)
 
     if UnitIsGhost and ESFN.SafeBool(UnitIsGhost("player"), false) then
         ds:AddScalar("timeGhost", dt)
-    elseif not (C_Secrets and C_Secrets.ShouldAurasBeSecret and C_Secrets.ShouldAurasBeSecret()) then
-        -- Check Drinking / Eating / First Aid buffs (C_UnitAuras for 11.0+/12.0+/Forever, UnitBuff fallback)
-        local shouldSkipIndex = C_Secrets and C_Secrets.ShouldUnitAuraIndexBeSecret
-        for i = 1, 40 do
-            if not (shouldSkipIndex and shouldSkipIndex("player", i, "HELPFUL")) then
-                local name
-                if C_UnitAuras and C_UnitAuras.GetBuffDataByIndex then
-                    local aura = C_UnitAuras.GetBuffDataByIndex("player", i)
-                    if not aura then break end
-                    if (not _G.canaccesstable or _G.canaccesstable(aura)) and not ESFN.IsSecret(aura) then
-                        name = ESFN.SafeString(aura.name, nil)
-                    end
-                elseif UnitBuff then
-                    local rawName = UnitBuff("player", i)
-                    if not rawName then break end
-                    name = ESFN.SafeString(rawName, nil)
-                else
-                    break
-                end
-                if name and name ~= "" then
-                    local l = name:lower()
-                    if l:find("drink") or l:find("food") or l:find("refreshment") or l:find("eating") then
-                        ds:AddScalar("timeDrinking", dt)
-                        break
-                    elseif l:find("first aid") or l:find("bandage") then
-                        ds:AddScalar("timeBandaging", dt)
-                        break
-                    end
-                end
-            end
+    else
+        if self._auraDirty then
+            self:RefreshDowntimeAuras()
+        end
+        if self._downtimeState == "drink" then
+            ds:AddScalar("timeDrinking", dt)
+        elseif self._downtimeState == "bandage" then
+            ds:AddScalar("timeBandaging", dt)
         end
     end
 
-    -- Approximate repair burn when durability drops (rough classic estimate: ~2g per full 100% loss at 60, scaled by level)
-    local curRatio = self:GetAverageDurability()
-    if self.lastDurabilityRatio and curRatio < self.lastDurabilityRatio then
-        local drop = self.lastDurabilityRatio - curRatio
-        local lvl = UnitLevel and UnitLevel("player") or 1
-        local estFullRepairCopper = math.max(500, lvl * lvl * 6)
-        ds:AddScalar("durabilityLossCost", drop * estFullRepairCopper)
+    -- Only scan all 18 durability slots when UPDATE_INVENTORY_DURABILITY / regen / merchant dirties it
+    if self._durabilityDirty then
+        self._durabilityDirty = false
+        local curRatio = self:GetAverageDurability()
+        if self.lastDurabilityRatio and curRatio < self.lastDurabilityRatio then
+            local drop = self.lastDurabilityRatio - curRatio
+            local lvl = UnitLevel and UnitLevel("player") or 1
+            local estFullRepairCopper = math.max(500, lvl * lvl * 6)
+            ds:AddScalar("durabilityLossCost", drop * estFullRepairCopper)
+        end
+        self.lastDurabilityRatio = curRatio
     end
-    self.lastDurabilityRatio = curRatio
 end
 
 LevelingEconomyEngine.LIVE_HALF_LIFE = 45 -- seconds (tau ~= 65s exponential decay for "live")

@@ -71,6 +71,9 @@ function EventStream:Reset()
     self.firstEventTime = nil
     self.sessionRenewal = newSessionRenewal()
     self._cacheToken = {}
+    self._lastPruneNow = nil
+    self._pairsScratch = nil
+    self._fallbackScratch = nil
 end
 
 function EventStream:_SealBurst(idx)
@@ -148,11 +151,16 @@ function EventStream:Add(value, now)
         self.bCount[bt] = 1
     end
 
+    self._lastPruneNow = nil
     self:Prune(now)
 end
 
 function EventStream:Prune(now)
     now = now or (GetTime and GetTime() or 0)
+    if self._lastPruneNow == now then
+        return
+    end
+    self._lastPruneNow = now
     self:FlushSession(now)
     local cutoff = now - self.windowSeconds
 
@@ -356,17 +364,35 @@ function EventStream:Restore(data, now, wallDelta)
 end
 
 -- Returns renewal pairs ({ dt, val, count, censored }), fallback burst values, elapsed, rawCount, burstCount, tailGap
-function EventStream:GetRenewalPairs(subWindowSeconds, now)
+-- NOTE: uses reusable scratch tables for hot-path zero-allocation queries; pass copy=true if retaining the snapshot.
+function EventStream:GetRenewalPairs(subWindowSeconds, now, copy)
     now = now or (GetTime and GetTime() or 0)
     self:Prune(now)
     local win = subWindowSeconds or self.windowSeconds
     local cutoff = now - win
     local elapsed = self:GetElapsed(win, now)
 
-    local pairsOut = {}
-    local fallbackVals = {}
+    local pairsOut
+    local fallbackVals
+    if copy then
+        pairsOut = {}
+        fallbackVals = {}
+    else
+        pairsOut = self._pairsScratch
+        if not pairsOut then
+            pairsOut = {}
+            self._pairsScratch = pairsOut
+        end
+        fallbackVals = self._fallbackScratch
+        if not fallbackVals then
+            fallbackVals = {}
+            self._fallbackScratch = fallbackVals
+        end
+    end
 
     if self.bTail < self.bHead or not self.firstEventTime then
+        for i = #pairsOut, 1, -1 do pairsOut[i] = nil end
+        for i = #fallbackVals, 1, -1 do fallbackVals[i] = nil end
         return pairsOut, fallbackVals, elapsed, 0, 0, 0
     end
 
@@ -380,48 +406,101 @@ function EventStream:GetRenewalPairs(subWindowSeconds, now)
     end
 
     if not firstIn then
+        for i = #pairsOut, 1, -1 do pairsOut[i] = nil end
+        for i = #fallbackVals, 1, -1 do fallbackVals[i] = nil end
         return pairsOut, fallbackVals, elapsed, 0, 0, math.max(0, now - self.bEnd[self.bTail])
     end
 
     local rawCount = 0
     local burstCount = self.bTail - firstIn + 1
+    local fLen = 0
     for i = firstIn, self.bTail do
-        fallbackVals[#fallbackVals + 1] = self.bVal[i] or 0
+        fLen = fLen + 1
+        fallbackVals[fLen] = self.bVal[i] or 0
         rawCount = rawCount + (self.bCount[i] or 1)
     end
+    for i = #fallbackVals, fLen + 1, -1 do
+        fallbackVals[i] = nil
+    end
 
+    local pool = not copy and self._pairPool or nil
+    if not copy and not pool then
+        pool = {}
+        self._pairPool = pool
+    end
+
+    local pLen = 0
     local sumT = 0
+    local bEnd = self.bEnd
+    local bVal = self.bVal
+    local bCount = self.bCount
     -- If there is a predecessor burst just before cutoff, use it to form a full inter-arrival pair for firstIn
     if firstIn > self.bHead then
-        local dt0 = self.bEnd[firstIn] - self.bEnd[firstIn - 1]
+        local dt0 = bEnd[firstIn] - bEnd[firstIn - 1]
         if dt0 > 1e-4 then
-            pairsOut[#pairsOut + 1] = { dt = dt0, val = self.bVal[firstIn] or 0, count = self.bCount[firstIn] or 1 }
+            pLen = pLen + 1
+            if copy then
+                pairsOut[pLen] = { dt = dt0, val = bVal[firstIn] or 0, count = bCount[firstIn] or 1 }
+            else
+                local obj = pool[pLen]
+                if not obj then obj = {}; pool[pLen] = obj end
+                obj.dt = dt0
+                obj.val = bVal[firstIn] or 0
+                obj.count = bCount[firstIn] or 1
+                obj.censored = nil
+                pairsOut[pLen] = obj
+            end
             sumT = sumT + dt0
         end
     end
 
     for i = firstIn + 1, self.bTail do
-        local dt = self.bEnd[i] - self.bEnd[i - 1]
-        local val = self.bVal[i] or 0
-        local cnt = self.bCount[i] or 1
+        local dt = bEnd[i] - bEnd[i - 1]
+        local val = bVal[i] or 0
+        local cnt = bCount[i] or 1
         if dt > 1e-4 then
-            pairsOut[#pairsOut + 1] = { dt = dt, val = val, count = cnt }
+            pLen = pLen + 1
+            if copy then
+                pairsOut[pLen] = { dt = dt, val = val, count = cnt }
+            else
+                local obj = pool[pLen]
+                if not obj then obj = {}; pool[pLen] = obj end
+                obj.dt = dt
+                obj.val = val
+                obj.count = cnt
+                obj.censored = nil
+                pairsOut[pLen] = obj
+            end
             sumT = sumT + dt
-        elseif #pairsOut > 0 then
+        elseif pLen > 0 then
             -- Same-timestamp uncoalesced event: merge yield into previous pair to keep dt > 0
-            local prev = pairsOut[#pairsOut]
+            local prev = pairsOut[pLen]
             prev.val = prev.val + val
             prev.count = prev.count + cnt
         end
     end
 
-    local lastEnd = self.bEnd[self.bTail]
+    local lastEnd = bEnd[self.bTail]
     local tailGap = math.max(0, now - lastEnd)
-    if #pairsOut >= 1 then
-        local meanDt = sumT / #pairsOut
+    if pLen >= 1 then
+        local meanDt = sumT / pLen
         if tailGap > math.max(meanDt, 5.0) then
-            pairsOut[#pairsOut + 1] = { dt = tailGap, val = 0, count = 0, censored = true }
+            pLen = pLen + 1
+            if copy then
+                pairsOut[pLen] = { dt = tailGap, val = 0, count = 0, censored = true }
+            else
+                local obj = pool[pLen]
+                if not obj then obj = {}; pool[pLen] = obj end
+                obj.dt = tailGap
+                obj.val = 0
+                obj.count = 0
+                obj.censored = true
+                pairsOut[pLen] = obj
+            end
         end
+    end
+    for i = #pairsOut, pLen + 1, -1 do
+        pairsOut[i] = nil
     end
 
     return pairsOut, fallbackVals, elapsed, rawCount, burstCount, tailGap
@@ -446,20 +525,24 @@ function EventStream:GetSessionRateCI(unitSeconds, level, clampMinZero, now)
     local w = self.sessionRenewal
     local elapsed = self.firstEventTime and math.max(1, now - self.firstEventTime) or 0
 
-    -- Build a virtual copy that includes an overdue open trailing idle gap without mutating w
-    local effW = {
-        n = w.n,
-        meanX = w.meanX,
-        meanT = w.meanT,
-        m2X = w.m2X,
-        m2T = w.m2T,
-        coM2XT = w.coM2XT,
-        sumX = w.sumX,
-        sumX2 = w.sumX2,
-        totalT = w.totalT,
-    }
+    -- Only build a virtual copy if there is an overdue open trailing idle gap; otherwise pass w directly (zero alloc)
     local tailGap = w.lastSealedTime and math.max(0, now - w.lastSealedTime) or 0
-    if effW.n >= 1 and tailGap > math.max(effW.meanT, 5.0) then
+    local effW = w
+    if w.n >= 1 and tailGap > math.max(w.meanT, 5.0) then
+        effW = self._effWScratch
+        if not effW then
+            effW = {}
+            self._effWScratch = effW
+        end
+        effW.n = w.n
+        effW.meanX = w.meanX
+        effW.meanT = w.meanT
+        effW.m2X = w.m2X
+        effW.m2T = w.m2T
+        effW.coM2XT = w.coM2XT
+        effW.sumX = w.sumX
+        effW.sumX2 = w.sumX2
+        effW.totalT = w.totalT
         bivariateWelfordPush(effW, tailGap, 0)
     end
 
@@ -527,7 +610,7 @@ function EventStream:GetInspectData(unitSeconds, subWindowSeconds, now)
     unitSeconds = unitSeconds or 3600
     now = now or (GetTime and GetTime() or 0)
     local win = subWindowSeconds or self.windowSeconds
-    local pairsOut, fallbackVals, elapsed, rawCount, burstCount, tailGap = self:GetRenewalPairs(win, now)
+    local pairsOut, fallbackVals, elapsed, rawCount, burstCount, tailGap = self:GetRenewalPairs(win, now, true)
     local w = self.sessionRenewal
     return {
         windowSeconds = win,

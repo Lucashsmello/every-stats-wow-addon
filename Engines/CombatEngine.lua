@@ -50,7 +50,9 @@ function CombatEngine:Init()
         hps = newFightRenewal(),
         dtps = newFightRenewal(),
     }
-    self.recentIncomingHits = {} -- last 20 hits taken for lethal burst risk
+    self.recentIncomingHits = {}
+    self._incomingHead = 0
+    self._incomingCount = 0 -- last 20 hits taken for lethal burst risk
     self.meterTotals = {}
     self.pendingMeterSessions = {}
     self.lastFightDPS = 0
@@ -89,10 +91,12 @@ function CombatEngine:Init()
         self.fightDmg = 0
         self.fightHeal = 0
         self.fightTaken = 0
+        self:_WakeTicker()
     end)
 
     ESFN.EventBus:RegisterEvent("PLAYER_REGEN_ENABLED", function()
         self.inCombat = false
+        self._lastCombatActiveAt = GetTime and GetTime() or 0
         self.lastFightDuration = math.max(1, (GetTime and GetTime() or 0) - (self.combatStartedAt or 0))
         local function copyRates(src)
             local dst = {}
@@ -154,6 +158,7 @@ function CombatEngine:Init()
         -- Mark GCD active window (~1.5s standard classic GCD)
         local now = GetTime and GetTime() or 0
         self.gcdEndTime = math.max(self.gcdEndTime, now + 1.5)
+        self:_WakeTicker(now)
     end)
 
     -- Safe WoW Forever 16001 combat telemetry via UNIT_COMBAT (no blocked CLEU!)
@@ -211,16 +216,49 @@ function CombatEngine:Init()
         local delta = rawCur - prev
         if delta < 0 then
             ESFN.DataStore:AddScalar("manaSpent", -delta)
-            self.lastManaCastTime = GetTime and GetTime() or 0
+            local now = GetTime and GetTime() or 0
+            self.lastManaCastTime = now
+            self:_WakeTicker(now)
         elseif delta > 0 then
             ESFN.DataStore:AddScalar("manaRegenObserved", delta)
         end
     end)
 
-    -- 0.25s combat/5SR/GCD/survival ticker
+    -- Event-driven max mana / max HP cache (instead of polling UnitPowerMax/UnitHealthMax every 0.25s)
+    local function refreshVitalsCache()
+        local rawMaxMana = UnitPowerMax and UnitPowerMax("player", 0)
+        if rawMaxMana ~= nil and not ESFN.IsSecret(rawMaxMana) and type(rawMaxMana) == "number" then
+            self.cachedMaxMana = rawMaxMana
+        end
+        local rawMaxHP = UnitHealthMax and UnitHealthMax("player")
+        if rawMaxHP ~= nil and not ESFN.IsSecret(rawMaxHP) and type(rawMaxHP) == "number" and rawMaxHP > 0 then
+            self.cachedMaxHP = rawMaxHP
+        end
+    end
+    ESFN.EventBus:RegisterUnitEvent("UNIT_MAXPOWER", "player", refreshVitalsCache)
+    ESFN.EventBus:RegisterUnitEvent("UNIT_MAXHEALTH", "player", refreshVitalsCache)
+    ESFN.EventBus:RegisterEvent("PLAYER_LEVEL_UP", refreshVitalsCache)
+    ESFN.EventBus:RegisterEvent("PLAYER_EQUIPMENT_CHANGED", refreshVitalsCache)
+
+    -- 0.25s combat/5SR/GCD/survival ticker (conservatively throttles to 1.0s after >60s out of combat & 5SR/GCD)
+    self._lastCombatActiveAt = GetTime and GetTime() or 0
+    self._tickerInterval = 0.25
+    self._incomingHead = 0
+    self._incomingCount = 0
+    self._autoSpellCache = {}
     ESFN.EventBus:RegisterTicker(0.25, function(dt)
         self:Tick(dt)
     end, "CombatEngine")
+end
+
+function CombatEngine:_WakeTicker(now)
+    self._lastCombatActiveAt = now or (GetTime and GetTime() or 0)
+    if self._tickerInterval ~= 0.25 then
+        self._tickerInterval = 0.25
+        if ESFN.EventBus and ESFN.EventBus.SetTickerInterval then
+            ESFN.EventBus:SetTickerInterval("CombatEngine", 0.25)
+        end
+    end
 end
 
 function CombatEngine:ResetRolling()
@@ -237,6 +275,8 @@ function CombatEngine:ResetRolling()
         dtps = newFightRenewal(),
     }
     self.recentIncomingHits = {}
+    self._incomingHead = 0
+    self._incomingCount = 0
     self.meterTotals = {}
     self.pendingMeterSessions = {}
     self.meterActiveForType = {}
@@ -351,24 +391,29 @@ function CombatEngine:IsAutoActionSpell(spellID)
     if AUTO_ACTION_SPELL_IDS[spellID] then
         return true
     end
+    local cache = self._autoSpellCache
+    if cache then
+        local cached = cache[spellID]
+        if cached ~= nil then return cached end
+    end
+    local res = false
     if C_Spell then
         if C_Spell.IsAutoAttackSpell and ESFN.SafeBool(C_Spell.IsAutoAttackSpell(spellID), false) then
-            return true
-        end
-        if C_Spell.IsRangedAutoAttackSpell and ESFN.SafeBool(C_Spell.IsRangedAutoAttackSpell(spellID), false) then
-            return true
-        end
-        if C_Spell.IsAutoRepeatSpell and ESFN.SafeBool(C_Spell.IsAutoRepeatSpell(spellID), false) then
-            return true
+            res = true
+        elseif C_Spell.IsRangedAutoAttackSpell and ESFN.SafeBool(C_Spell.IsRangedAutoAttackSpell(spellID), false) then
+            res = true
+        elseif C_Spell.IsAutoRepeatSpell and ESFN.SafeBool(C_Spell.IsAutoRepeatSpell(spellID), false) then
+            res = true
         end
     end
-    if IsAutoAttackSpell and ESFN.SafeBool(IsAutoAttackSpell(spellID), false) then
-        return true
+    if not res and IsAutoAttackSpell and ESFN.SafeBool(IsAutoAttackSpell(spellID), false) then
+        res = true
     end
-    if IsAutoRepeatSpell and ESFN.SafeBool(IsAutoRepeatSpell(spellID), false) then
-        return true
+    if not res and IsAutoRepeatSpell and ESFN.SafeBool(IsAutoRepeatSpell(spellID), false) then
+        res = true
     end
-    return false
+    if cache then cache[spellID] = res end
+    return res
 end
 
 function CombatEngine:RecordAction()
@@ -383,29 +428,33 @@ function CombatEngine:Tick(dt)
     end
 
     local now = GetTime and GetTime() or 0
+    local in5SR = false
     if self.inCombat then
+        self._lastCombatActiveAt = now
         ds:AddScalar("combatTime", dt)
         if now <= (self.gcdEndTime or 0) then
             ds:AddScalar("gcdActiveTime", dt)
         end
     end
 
-    -- 5-Second Rule tracking (for mana classes, secret-value safe)
-    local rawMaxMana = UnitPowerMax and UnitPowerMax("player", 0)
-    if rawMaxMana ~= nil and not ESFN.IsSecret(rawMaxMana) and type(rawMaxMana) == "number" then
-        self.cachedMaxMana = rawMaxMana
-    end
+    -- 5-Second Rule tracking (for mana classes, using event-cached maxMana)
     if (self.cachedMaxMana or 0) > 0 then
         if (now - (self.lastManaCastTime or 0)) < 5.0 then
             ds:AddScalar("timeIn5SR", dt)
+            in5SR = true
         else
             ds:AddScalar("timeOut5SR", dt)
         end
     end
 
-    local rawMaxHP = UnitHealthMax and UnitHealthMax("player")
-    if rawMaxHP ~= nil and not ESFN.IsSecret(rawMaxHP) and type(rawMaxHP) == "number" and rawMaxHP > 0 then
-        self.cachedMaxHP = rawMaxHP
+    -- Conservative dynamic ticker throttling: step down to 1.0s only after >60s out of combat & 5SR & GCD
+    if not self.inCombat and not in5SR and now > (self.gcdEndTime or 0) then
+        if (now - (self._lastCombatActiveAt or 0)) > 60 and self._tickerInterval ~= 1.0 then
+            self._tickerInterval = 1.0
+            if ESFN.EventBus and ESFN.EventBus.SetTickerInterval then
+                ESFN.EventBus:SetTickerInterval("CombatEngine", 1.0)
+            end
+        end
     end
 end
 
@@ -468,8 +517,16 @@ function CombatEngine:OnUnitCombat(unitTarget, eventType, flagText, amount, scho
             end
             self.lastAttacker = attacker
             self:UpdateRecord("biggestTaken", amount, "Enemy Attack", attacker)
-            table.insert(self.recentIncomingHits, amount)
-            if #self.recentIncomingHits > 20 then table.remove(self.recentIncomingHits, 1) end
+            local hits = self.recentIncomingHits
+            if (self._incomingCount or 0) < 20 then
+                local c = (self._incomingCount or 0) + 1
+                self._incomingCount = c
+                hits[c] = amount
+            else
+                local idx = ((self._incomingHead or 0) % 20) + 1
+                self._incomingHead = idx
+                hits[idx] = amount
+            end
         elseif eventType == "HEAL" then
             if not inGroup then
                 local spellLabel = self._lastSpellName or "Heal"

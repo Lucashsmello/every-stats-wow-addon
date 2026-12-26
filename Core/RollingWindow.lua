@@ -96,6 +96,11 @@ function RollingWindow:Reset()
     self.sessionHAC = newSessionHAC(self.sessionBlockSeconds)
     self._hacBlocks = {}
     self._cacheToken = {}
+    self._version = (self._version or 0) + 1
+    self._lastPrunedIdx = nil
+    self._lastFlushedIdx = nil
+    self._lastFlushedBlockIdx = nil
+    self._totalCache = nil
 end
 
 function RollingWindow:GetBucketSeconds()
@@ -110,17 +115,39 @@ function RollingWindow:FlushSessionWelford(now)
     if not self.firstEventTime or not w.nextCloseIdx then return end
     local currentIdx = math.floor(now / self.bucketSeconds)
     local closeTo = currentIdx - 1
-    if closeTo >= w.nextCloseIdx then
-        local nonZero = {}
+    local h = self.sessionHAC
+    local curBlock = h and h.nextBlockIdx and math.floor(now / h.blockSeconds) or nil
+    local closeBlockTo = curBlock and (curBlock - 1) or nil
+
+    local needWelford = (closeTo >= w.nextCloseIdx) and (self._lastFlushedIdx ~= closeTo)
+    local needHAC = (h and h.nextBlockIdx and closeBlockTo >= h.nextBlockIdx) and (self._lastFlushedBlockIdx ~= closeBlockTo)
+    if not needWelford and not needHAC then
+        return
+    end
+
+    if needWelford then
+        local nonZero = self._nzScratch
+        if not nonZero then
+            nonZero = {}
+            self._nzScratch = nonZero
+        end
+        local nzCount = 0
+        local nextClose = w.nextCloseIdx
         for idx in pairs(self.buckets) do
-            if idx >= w.nextCloseIdx and idx <= closeTo then
-                nonZero[#nonZero + 1] = idx
+            if idx >= nextClose and idx <= closeTo then
+                nzCount = nzCount + 1
+                nonZero[nzCount] = idx
             end
         end
-        table.sort(nonZero)
+        for i = #nonZero, nzCount + 1, -1 do
+            nonZero[i] = nil
+        end
+        if nzCount > 1 then
+            table.sort(nonZero)
+        end
 
-        local cursor = w.nextCloseIdx
-        for i = 1, #nonZero do
+        local cursor = nextClose
+        for i = 1, nzCount do
             local idx = nonZero[i]
             if idx > cursor then
                 welfordPushZeros(w, idx - cursor)
@@ -132,36 +159,45 @@ function RollingWindow:FlushSessionWelford(now)
             welfordPushZeros(w, closeTo - cursor + 1)
         end
         w.nextCloseIdx = closeTo + 1
+        self._lastFlushedIdx = closeTo
     end
 
     -- Flush closed sessionHAC blocks (e.g. 30s blocks for 5s fine-tick streams)
-    local h = self.sessionHAC
-    if h and h.nextBlockIdx then
-        local curBlock = math.floor(now / h.blockSeconds)
-        local closeBlockTo = curBlock - 1
-        if closeBlockTo >= h.nextBlockIdx then
-            local nz = {}
-            for bIdx in pairs(self._hacBlocks) do
-                if bIdx >= h.nextBlockIdx and bIdx <= closeBlockTo then
-                    nz[#nz + 1] = bIdx
-                end
-            end
-            table.sort(nz)
-            local cursor = h.nextBlockIdx
-            for i = 1, #nz do
-                local bIdx = nz[i]
-                if bIdx > cursor then
-                    sessionHACPushZeros(h, bIdx - cursor)
-                end
-                sessionHACPush(h, self._hacBlocks[bIdx] or 0)
-                self._hacBlocks[bIdx] = nil
-                cursor = bIdx + 1
-            end
-            if closeBlockTo >= cursor then
-                sessionHACPushZeros(h, closeBlockTo - cursor + 1)
-            end
-            h.nextBlockIdx = closeBlockTo + 1
+    if needHAC then
+        local nz = self._nzScratch
+        if not nz then
+            nz = {}
+            self._nzScratch = nz
         end
+        local nzCount = 0
+        local nextBlock = h.nextBlockIdx
+        for bIdx in pairs(self._hacBlocks) do
+            if bIdx >= nextBlock and bIdx <= closeBlockTo then
+                nzCount = nzCount + 1
+                nz[nzCount] = bIdx
+            end
+        end
+        for i = #nz, nzCount + 1, -1 do
+            nz[i] = nil
+        end
+        if nzCount > 1 then
+            table.sort(nz)
+        end
+        local cursor = nextBlock
+        for i = 1, nzCount do
+            local bIdx = nz[i]
+            if bIdx > cursor then
+                sessionHACPushZeros(h, bIdx - cursor)
+            end
+            sessionHACPush(h, self._hacBlocks[bIdx] or 0)
+            self._hacBlocks[bIdx] = nil
+            cursor = bIdx + 1
+        end
+        if closeBlockTo >= cursor then
+            sessionHACPushZeros(h, closeBlockTo - cursor + 1)
+        end
+        h.nextBlockIdx = closeBlockTo + 1
+        self._lastFlushedBlockIdx = closeBlockTo
     end
 end
 
@@ -179,38 +215,62 @@ function RollingWindow:Add(value, now)
     end
     self.buckets[idx] = (self.buckets[idx] or 0) + (value or 0)
     self._hacBlocks[bIdx] = (self._hacBlocks[bIdx] or 0) + (value or 0)
+    self._version = (self._version or 0) + 1
     self:Prune(now)
 end
 
 function RollingWindow:Prune(now)
     now = now or (GetTime and GetTime() or 0)
-    self:FlushSessionWelford(now)
     local currentIdx = math.floor(now / self.bucketSeconds)
+    if self._lastPrunedIdx == currentIdx then
+        return
+    end
+    self:FlushSessionWelford(now)
     local minIdx = currentIdx - self.maxBuckets + 1
     for idx in pairs(self.buckets) do
         if idx < minIdx then
             self.buckets[idx] = nil
         end
     end
+    self._lastPrunedIdx = currentIdx
 end
 
 function RollingWindow:GetTotal(now, subWindowSeconds)
     now = now or (GetTime and GetTime() or 0)
     self:Prune(now)
+    local currentIdx = math.floor(now / self.bucketSeconds)
+    local cacheKey = (not subWindowSeconds or subWindowSeconds >= self.windowSeconds) and 0 or subWindowSeconds
+    local tc = self._totalCache
+    if not tc then
+        tc = {}
+        self._totalCache = tc
+    end
+    local ver = self._version or 0
+    local entry = tc[cacheKey]
+    if entry and entry.ver == ver and entry.idx == currentIdx then
+        return entry.val
+    end
+
     local sum = 0
-    if not subWindowSeconds or subWindowSeconds >= self.windowSeconds then
+    if cacheKey == 0 then
         for _, v in pairs(self.buckets) do
             sum = sum + v
         end
-        return sum
-    end
-    local currentIdx = math.floor(now / self.bucketSeconds)
-    local subBuckets = math.max(1, math.ceil(subWindowSeconds / self.bucketSeconds))
-    local minIdx = currentIdx - subBuckets + 1
-    for idx, v in pairs(self.buckets) do
-        if idx >= minIdx and idx <= currentIdx then
-            sum = sum + v
+    else
+        local subBuckets = math.max(1, math.ceil(subWindowSeconds / self.bucketSeconds))
+        local minIdx = currentIdx - subBuckets + 1
+        for idx, v in pairs(self.buckets) do
+            if idx >= minIdx and idx <= currentIdx then
+                sum = sum + v
+            end
         end
+    end
+    if entry then
+        entry.ver = ver
+        entry.idx = currentIdx
+        entry.val = sum
+    else
+        tc[cacheKey] = { ver = ver, idx = currentIdx, val = sum }
     end
     return sum
 end

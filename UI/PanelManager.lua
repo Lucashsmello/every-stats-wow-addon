@@ -383,12 +383,16 @@ function PanelManager:CreateOrUpdatePanel(panelId, cfg)
             btn.panelName = cfg.name
             btn.panelFrame = f
             btn.fs:SetFont(fontPath, fontSize, fontFlags)
+            btn._lastText = nil
+            btn._lastExtraWidth = nil
             btn:Show()
         elseif btn then
             btn:Hide()
         end
     end
 
+    f._dupIds = (ESFN.Metrics and ESFN.Metrics.ComputeDuplicateWindowIds)
+        and ESFN.Metrics:ComputeDuplicateWindowIds(metrics) or nil
     f._layoutDirty = true
     f:Show()
     self:RefreshPanel(f)
@@ -475,6 +479,8 @@ function PanelManager:LayoutPanel(f)
     end
 end
 
+local SHOW_BADGE_OPTS = { showWindowBadge = true }
+
 function PanelManager:RefreshPanel(f)
     if not f or not f.cfg then return end
     local show, alpha = self:ShouldShowPanel(f.cfg, f.panelId)
@@ -489,8 +495,10 @@ function PanelManager:RefreshPanel(f)
     local needsLayout = f._layoutDirty == true
     local badgeMode = f.cfg.windowBadgeMode or "auto"
     local hasOverride = (self.tempOverrideTf ~= nil)
-    local dupIds = (not hasOverride and badgeMode == "auto" and ESFN.Metrics and ESFN.Metrics.ComputeDuplicateWindowIds)
-        and ESFN.Metrics:ComputeDuplicateWindowIds(metrics) or nil
+    local dupIds = (not hasOverride and badgeMode == "auto") and f._dupIds or nil
+    local sparkRen = ESFN.SparklineRenderer
+    local metricsReg = ESFN.Metrics
+    local overrideTf = self.tempOverrideTf
     for i = 1, #metrics do
         local btn = f.metricButtons[i]
         if btn then
@@ -503,37 +511,46 @@ function PanelManager:RefreshPanel(f)
                     showBadge = true
                 end
             end
-            local text, r, g, b, sparkVals, barRatio = ESFN.Metrics:Evaluate(
+            local text, r, g, b, sparkVals, barRatio = metricsReg:Evaluate(
                 slot,
-                self.tempOverrideTf,
-                showBadge and { showWindowBadge = true } or nil
+                overrideTf,
+                showBadge and SHOW_BADGE_OPTS or nil
             )
-            btn.fs:SetText(text)
-            if ESFN.SparklineRenderer then
-                btn.extraWidth = ESFN.SparklineRenderer.UpdateSparkline(btn, sparkVals, r, g, b)
-            else
-                btn.extraWidth = 0
+            local textChanged = (text ~= btn._lastText)
+            if textChanged then
+                btn._lastText = text
+                btn.fs:SetText(text)
             end
-            local w = math.max(20, math.ceil(btn.fs:GetStringWidth() or 40)) + (btn.extraWidth or 0)
-            local h = math.max(14, math.ceil(btn.fs:GetStringHeight() or 14))
-            if btn._layoutW ~= w or btn._layoutH ~= h then
-                btn._layoutW = w
-                btn._layoutH = h
-                needsLayout = true
+            local extraW = 0
+            if sparkRen then
+                extraW = sparkRen.UpdateSparkline(btn, sparkVals, r, g, b)
             end
-            btn._pendingBar = { ratio = barRatio, r = r, g = g, b = b }
+            btn.extraWidth = extraW
+            if textChanged or extraW ~= btn._lastExtraWidth or needsLayout then
+                btn._lastExtraWidth = extraW
+                local w = math.max(20, math.ceil(btn.fs:GetStringWidth() or 40)) + extraW
+                local h = math.max(14, math.ceil(btn.fs:GetStringHeight() or 14))
+                if btn._layoutW ~= w or btn._layoutH ~= h then
+                    btn._layoutW = w
+                    btn._layoutH = h
+                    needsLayout = true
+                end
+            end
+            btn._pbRatio = barRatio
+            btn._pbR = r
+            btn._pbG = g
+            btn._pbB = b
         end
     end
     if needsLayout then
         self:LayoutPanel(f)
         f._layoutDirty = false
     end
-    if ESFN.SparklineRenderer then
+    if sparkRen then
         for i = 1, #metrics do
             local btn = f.metricButtons[i]
-            if btn and btn._pendingBar then
-                local pb = btn._pendingBar
-                ESFN.SparklineRenderer.UpdateBar(btn, pb.ratio, pb.r, pb.g, pb.b)
+            if btn then
+                sparkRen.UpdateBar(btn, btn._pbRatio, btn._pbR, btn._pbG, btn._pbB)
             end
         end
     end
@@ -652,7 +669,7 @@ function PanelManager:ShowWindowBar(owner)
         bar:ClearAllPoints()
         bar:SetPoint("TOPRIGHT", anchorTarget, "TOPLEFT", -6, 0)
     end
-    self:UpdateWindowBar()
+    self:UpdateWindowBar(true)
     bar:Show()
 end
 
@@ -673,9 +690,9 @@ function PanelManager:ScheduleHideWindowBar()
     end
 end
 
-function PanelManager:UpdateWindowBar()
+function PanelManager:UpdateWindowBar(force)
     local bar = self.windowBar
-    if not bar then return end
+    if not bar or (not force and bar.IsShown and not bar:IsShown()) then return end
     local pm = ESFN.ProfileManager
 
     local st = ESFN.DataStore and ESFN.DataStore:GetCustomWindowState() or { active = false, elapsed = 0 }

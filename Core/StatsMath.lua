@@ -771,11 +771,9 @@ function StatsMath.HACParametricRateCI(tickRates, tickSeconds, level, clampMinZe
     end
     local mean = sum / n
 
-    local e = {}
     local sq = 0
     for i = 1, n do
         local d = (tickRates[i] or 0) - mean
-        e[i] = d
         sq = sq + d * d
     end
     local gamma0 = sq / n
@@ -787,7 +785,7 @@ function StatsMath.HACParametricRateCI(tickRates, tickSeconds, level, clampMinZe
     for k = 1, L do
         local s = 0
         for t = k + 1, n do
-            s = s + e[t] * e[t - k]
+            s = s + ((tickRates[t] or 0) - mean) * ((tickRates[t - k] or 0) - mean)
         end
         local gk = s / n
         local w = 1 - k / (L + 1)
@@ -838,6 +836,10 @@ function StatsMath.HACParametricRateCI(tickRates, tickSeconds, level, clampMinZe
     }
 end
 
+local _prefScratch = { [0] = 0 }
+local _bootScratch = {}
+local _looScratch = {}
+
 -- Non-parametric Circular Block BCa Bootstrap CI with O(1) prefix-sum block resampling.
 function StatsMath.BlockBootstrapRateCI(tickRates, tickSeconds, level, clampMinZero, resamples)
     level = level or 95
@@ -863,8 +865,9 @@ function StatsMath.BlockBootstrapRateCI(tickRates, tickSeconds, level, clampMinZ
     end
 
     local b = math.max(2, math.min(math.floor(n / 3), math.floor((n ^ (1 / 3)) + 0.5)))
-    -- Circular prefix sums for O(1) block totals
-    local pref = { [0] = 0 }
+    -- Circular prefix sums for O(1) block totals (reused scratch buffer)
+    local pref = _prefScratch
+    pref[0] = 0
     for i = 1, n + b do
         local idx = ((i - 1) % n) + 1
         pref[i] = pref[i - 1] + (tickRates[idx] or 0)
@@ -875,17 +878,20 @@ function StatsMath.BlockBootstrapRateCI(tickRates, tickSeconds, level, clampMinZ
     local numFull = math.floor(n / b)
     local rem = n - numFull * b
 
-    local bootMeans = {}
+    local bootMeans = _bootScratch
     local lessCount = 0
+    local mrand = math.random
+    local b1 = b - 1
+    local rem1 = rem - 1
     for r = 1, resamples do
         local s = 0
         for _ = 1, numFull do
-            local st = math.random(1, n)
-            s = s + (pref[st + b - 1] - pref[st - 1])
+            local st = mrand(1, n)
+            s = s + (pref[st + b1] - pref[st - 1])
         end
         if rem > 0 then
-            local st = math.random(1, n)
-            s = s + (pref[st + rem - 1] - pref[st - 1])
+            local st = mrand(1, n)
+            s = s + (pref[st + rem1] - pref[st - 1])
         end
         local m = s * invN
         bootMeans[r] = m
@@ -893,11 +899,16 @@ function StatsMath.BlockBootstrapRateCI(tickRates, tickSeconds, level, clampMinZ
             lessCount = lessCount + 1
         end
     end
+    if #bootMeans > resamples then
+        for i = #bootMeans, resamples + 1, -1 do
+            bootMeans[i] = nil
+        end
+    end
     table.sort(bootMeans)
 
     -- Block-jackknife acceleration over non-overlapping blocks of length b
     local numBlocks = math.max(2, math.floor(n / b))
-    local loo = {}
+    local loo = _looScratch
     local looSum = 0
     for j = 1, numBlocks do
         local sIdx = (j - 1) * b + 1

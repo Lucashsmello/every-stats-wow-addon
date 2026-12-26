@@ -56,24 +56,48 @@ local _normBuf = {}
 
 function SparklineRenderer.UpdateSparkline(parentBtn, values, r, g, b)
     if not values then
-        if parentBtn.sparkFrame then parentBtn.sparkFrame:Hide() end
+        if parentBtn.sparkFrame and parentBtn._sparkShown then
+            parentBtn._sparkShown = false
+            parentBtn.sparkFrame:Hide()
+        end
         return 0
     end
     local sf = SparklineRenderer.AttachSparkline(parentBtn, 12)
     local norm = SparklineRenderer.Normalize(values, 12, _normBuf)
+    local cr, cg, cb = r or 0.2, g or 0.85, b or 1.0
+    local heights = sf._heights
+    if not heights then heights = {}; sf._heights = heights end
+    local alphas = sf._alphas
+    if not alphas then alphas = {}; sf._alphas = alphas end
+    local colorChanged = (sf._lastR ~= cr or sf._lastG ~= cg or sf._lastB ~= cb)
+    sf._lastR, sf._lastG, sf._lastB = cr, cg, cb
     for i = 1, #sf.bars do
-        local h = math.max(2, math.floor(norm[i] * 11 + 0.5))
-        sf.bars[i]:SetHeight(h)
-        sf.bars[i]:SetVertexColor(r or 0.2, g or 0.85, b or 1.0, norm[i] > 0 and 0.9 or 0.25)
+        local nv = norm[i]
+        local h = math.max(2, math.floor(nv * 11 + 0.5))
+        local a = nv > 0 and 0.9 or 0.25
+        if heights[i] ~= h then
+            heights[i] = h
+            sf.bars[i]:SetHeight(h)
+        end
+        if colorChanged or alphas[i] ~= a then
+            alphas[i] = a
+            sf.bars[i]:SetVertexColor(cr, cg, cb, a)
+        end
     end
-    sf:Show()
+    if not parentBtn._sparkShown then
+        parentBtn._sparkShown = true
+        sf:Show()
+    end
     return sf:GetWidth() + 4
 end
 
 function SparklineRenderer.UpdateBar(parentBtn, ratio, r, g, b)
     if ratio == nil then
-        if parentBtn.barBg then parentBtn.barBg:Hide() end
-        if parentBtn.barFill then parentBtn.barFill:Hide() end
+        if parentBtn._barShown then
+            parentBtn._barShown = false
+            if parentBtn.barBg then parentBtn.barBg:Hide() end
+            if parentBtn.barFill then parentBtn.barFill:Hide() end
+        end
         return
     end
     if not parentBtn.barBg then
@@ -92,13 +116,29 @@ function SparklineRenderer.UpdateBar(parentBtn, ratio, r, g, b)
         parentBtn.barFill = fill
     end
     local clamped = math.max(0, math.min(1, ratio))
-    parentBtn.barBg:Show()
+    if not parentBtn._barShown then
+        parentBtn._barShown = true
+        parentBtn.barBg:Show()
+    end
     if clamped <= 0 then
-        parentBtn.barFill:Hide()
+        if parentBtn._barFillShown then
+            parentBtn._barFillShown = false
+            parentBtn.barFill:Hide()
+        end
         return
     end
     local w = math.max(1, (parentBtn:GetWidth() or 40) * clamped)
-    parentBtn.barFill:SetWidth(w)
-    parentBtn.barFill:SetVertexColor(r or 0.2, g or 0.85, b or 1.0, 0.95)
-    parentBtn.barFill:Show()
+    local cr, cg, cb = r or 0.2, g or 0.85, b or 1.0
+    if parentBtn._barW ~= w then
+        parentBtn._barW = w
+        parentBtn.barFill:SetWidth(w)
+    end
+    if parentBtn._barR ~= cr or parentBtn._barG ~= cg or parentBtn._barB ~= cb then
+        parentBtn._barR, parentBtn._barG, parentBtn._barB = cr, cg, cb
+        parentBtn.barFill:SetVertexColor(cr, cg, cb, 0.95)
+    end
+    if not parentBtn._barFillShown then
+        parentBtn._barFillShown = true
+        parentBtn.barFill:Show()
+    end
 end
