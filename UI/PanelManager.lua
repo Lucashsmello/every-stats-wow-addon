@@ -89,6 +89,13 @@ function PanelManager:Init()
         end)
     end
 
+    if ESFN.DataStore and ESFN.DataStore.OnSessionPinChanged then
+        ESFN.DataStore:OnSessionPinChanged(function()
+            self:UpdateWindowBar()
+            self:RefreshAll()
+        end)
+    end
+
     if ESFN.EventBus then
         ESFN.EventBus:RegisterEvent("MODIFIER_STATE_CHANGED", function()
             self:UpdateTempOverride()
@@ -586,7 +593,7 @@ function PanelManager:CreateWindowBar()
     if not CreateFrame then return nil end
 
     local bar = ESFN.CreateBackdropFrame("Frame", "ESFN_CustomWindowBar", UIParent)
-    bar:SetSize(232, 26)
+    bar:SetSize(304, 26)
     bar:SetFrameStrata("DIALOG")
     bar:SetClampedToScreen(true)
     bar:EnableMouse(true)
@@ -608,12 +615,36 @@ function PanelManager:CreateWindowBar()
     end)
     bar:SetScript("OnLeave", onLeaveCheck)
 
+    local pinBtn = ESFN.CreateStyledButton(bar, "Pin", 66, 20, function()
+        if ESFN.DataStore then
+            local pinned = ESFN.DataStore:ToggleSessionPinned()
+            ESFN:Print(pinned and ESFN.L["SESSION_PINNED_ON_MSG"] or ESFN.L["SESSION_PINNED_OFF_MSG"])
+        end
+    end)
+    pinBtn:SetPoint("LEFT", bar, "LEFT", 4, 0)
+    pinBtn:HookScript("OnEnter", function(selfBtn)
+        PanelManager._windowBarHideGen = (PanelManager._windowBarHideGen or 0) + 1
+        if GameTooltip then
+            local pinned = ESFN.DataStore and ESFN.DataStore:IsSessionPinned()
+            GameTooltip:SetOwner(selfBtn, "ANCHOR_BOTTOM")
+            GameTooltip:ClearLines()
+            GameTooltip:AddLine(ESFN.L["PIN_SESSION_TIP_TITLE"], 0, 0.85, 1)
+            GameTooltip:AddLine(pinned and ESFN.L["PIN_SESSION_TIP_ON"] or ESFN.L["PIN_SESSION_TIP_OFF"], 0.9, 0.9, 0.9, true)
+            GameTooltip:Show()
+        end
+    end)
+    pinBtn:HookScript("OnLeave", function()
+        if GameTooltip then GameTooltip:Hide() end
+        onLeaveCheck()
+    end)
+    bar.pinBtn = pinBtn
+
     local recBtn = ESFN.CreateStyledButton(bar, "Start Win", 86, 20, function()
         if ESFN.DataStore then
             ESFN.DataStore:ToggleCustomWindow()
         end
     end)
-    recBtn:SetPoint("LEFT", bar, "LEFT", 4, 0)
+    recBtn:SetPoint("LEFT", pinBtn, "RIGHT", 4, 0)
     recBtn:HookScript("OnEnter", function()
         PanelManager._windowBarHideGen = (PanelManager._windowBarHideGen or 0) + 1
     end)
@@ -694,6 +725,12 @@ function PanelManager:UpdateWindowBar(force)
     local bar = self.windowBar
     if not bar or (not force and bar.IsShown and not bar:IsShown()) then return end
     local pm = ESFN.ProfileManager
+
+    if bar.pinBtn then
+        local pinned = ESFN.DataStore and ESFN.DataStore:IsSessionPinned()
+        bar.pinBtn.fs:SetText(pinned and ESFN.L["PINNED_SESSION_BTN"] or "Pin")
+        ESFN.SetButtonStyle(bar.pinBtn, pinned and "selected_gold" or "default")
+    end
 
     local st = ESFN.DataStore and ESFN.DataStore:GetCustomWindowState() or { active = false, elapsed = 0 }
     if bar.recBtn then

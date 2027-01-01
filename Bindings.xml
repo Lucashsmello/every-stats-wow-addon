@@ -10,4 +10,10 @@
             end
         end
     </Binding>
+    <Binding name="ESFN_TOGGLE_SESSION_PIN" header="ESFN">
+        if ESFN and ESFN.DataStore then
+            local pinned = ESFN.DataStore:ToggleSessionPinned()
+            ESFN:Print(pinned and ESFN.L["SESSION_PINNED_ON_MSG"] or ESFN.L["SESSION_PINNED_OFF_MSG"])
+        end
+    </Binding>
 </Bindings>

@@ -99,10 +99,10 @@ function SocialQuirkyEngine:SerializeState(now)
     return { chatStream = self.chatStream:Serialize(now) }
 end
 
-function SocialQuirkyEngine:RestoreState(state, now, wallDelta)
+function SocialQuirkyEngine:RestoreState(state, now, wallDelta, opts)
     if type(state) ~= "table" then return end
     if self.chatStream and state.chatStream then
-        self.chatStream:Restore(state.chatStream, now, wallDelta)
+        self.chatStream:Restore(state.chatStream, now, wallDelta, opts)
     end
 end
 

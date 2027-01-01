@@ -215,8 +215,8 @@ M:Register({
 
 M:Register({
     id = "prob.streak_rarity", name = "P(Current Streak or Worse)", shortLabel = "Rarity", category = CAT, defaultTimeframe = "live",
-    format = function()
-        local b = ESFN.DataStore.session
+    format = function(tf)
+        local b = ESFN.DataStore:GetBucket((tf and tf ~= "live") and tf or "session")
         local s = b.critCurrentStreak or 0
         if s == 0 then return "1 in 1", 0.7, 0.7, 0.7 end
         local p = (b.critAttempts > 0) and (b.critExpectedSum / b.critAttempts) or ESFN.LuckEngine:GetExpectedCritProb(false, false)
@@ -299,15 +299,17 @@ M:Register({
 
 M:Register({
     id = "prob.roll_odds", name = "Group Roll & Tail Odds", shortLabel = "RollOdds", category = CAT, defaultTimeframe = "live",
-    format = function()
+    format = function(tf)
         local gSize = GetNumGroupMembers and math.max(1, GetNumGroupMembers()) or 1
-        local last = ESFN.DataStore.session.lastRoll
+        local b = ESFN.DataStore:GetBucket((tf and tf ~= "live") and tf or "session")
+        local last = b.lastRoll
         local odds = ESFN.ProbabilityMath.GroupRollOdds(gSize, last, 100)
         return string.format("Win %.0f%%", odds.expectedWin * 100), 0.5, 0.9, 1.0
     end,
-    tooltip = function()
+    tooltip = function(tf)
         local gSize = GetNumGroupMembers and math.max(1, GetNumGroupMembers()) or 1
-        local last = ESFN.DataStore.session.lastRoll
+        local b = ESFN.DataStore:GetBucket((tf and tf ~= "live") and tf or "session")
+        local last = b.lastRoll
         local odds = ESFN.ProbabilityMath.GroupRollOdds(gSize, last, 100)
         return {
             { "Group Size", tostring(gSize) },

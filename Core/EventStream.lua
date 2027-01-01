@@ -303,11 +303,38 @@ function EventStream:Serialize(now)
 end
 
 -- Restores a serialized EventStream, shifting timestamps back by wallDelta seconds (offline/reload time).
-function EventStream:Restore(data, now, wallDelta)
+-- When opts.sessionOnly is true (e.g. Pinned Session after >5m logout), short rolling buffers start fresh
+-- while the session bivariate Welford renewal accumulator is preserved with zero offline gap.
+function EventStream:Restore(data, now, wallDelta, opts)
     if type(data) ~= "table" then return end
     now = now or (GetTime and GetTime() or 0)
     wallDelta = math.max(0, wallDelta or 0)
     self:Reset()
+
+    if opts and opts.sessionOnly then
+        if type(data.renewal) == "table" then
+            local dw = data.renewal
+            self.sessionRenewal = {
+                n = dw.n or 0,
+                meanX = dw.meanX or 0,
+                meanT = dw.meanT or 0,
+                m2X = dw.m2X or 0,
+                m2T = dw.m2T or 0,
+                coM2XT = dw.coM2XT or 0,
+                sumX = dw.sumX or 0,
+                sumX2 = dw.sumX2 or 0,
+                totalT = dw.totalT or 0,
+                lastSealedTime = nil,
+                flushedUpTo = 0,
+                allBurstCount = dw.allBurstCount or 0,
+                allSumX = dw.allSumX or 0,
+                allSumX2 = dw.allSumX2 or 0,
+            }
+        end
+        self._cacheToken = {}
+        return
+    end
+
     if type(data.firstRel) ~= "number" then return end
 
     local anchorNow = now - wallDelta
@@ -524,6 +551,12 @@ function EventStream:GetSessionRateCI(unitSeconds, level, clampMinZero, now)
     self:FlushSession(now)
     local w = self.sessionRenewal
     local elapsed = self.firstEventTime and math.max(1, now - self.firstEventTime) or 0
+    if (w.totalT or 0) > elapsed then
+        elapsed = w.totalT
+    end
+    if elapsed <= 0 and ESFN.DataStore and ESFN.DataStore.session then
+        elapsed = ESFN.DataStore.session.elapsed or 0
+    end
 
     -- Only build a virtual copy if there is an overdue open trailing idle gap; otherwise pass w directly (zero alloc)
     local tailGap = w.lastSealedTime and math.max(0, now - w.lastSealedTime) or 0

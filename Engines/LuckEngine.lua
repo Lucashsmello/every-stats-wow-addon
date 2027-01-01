@@ -125,8 +125,13 @@ function LuckEngine:SerializeState()
     return { liveCrits = crits, liveRolls = rolls }
 end
 
-function LuckEngine:RestoreState(state)
+function LuckEngine:RestoreState(state, _, _, opts)
     if type(state) ~= "table" then return end
+    if opts and opts.sessionOnly then
+        -- Live crit/roll ring buffers start fresh after >5m offline; session luck persists in charDB.session
+        self:ResetRolling()
+        return
+    end
     if type(state.liveCrits) == "table" then
         self._critHits = {}
         self._critPs = {}

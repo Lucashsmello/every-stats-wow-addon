@@ -583,6 +583,135 @@ function SelfTest:RunAll()
         end
     end
 
+    -- Pinned Session Mode (playtime-only cross-logout persistence) & Full-Snapshot Archive Viewer
+    if ESFN.DataStore and ESFN.DataStore.SetSessionPinned then
+        local ds = ESFN.DataStore
+        local origPinned = ds:IsSessionPinned()
+        local origSession = ds.charDB and ds.charDB.session
+        local origHist = ds.history
+        local origLastSaved = ds.charDB and ds.charDB.lastSavedAt
+        local origRS = ds.charDB and ds.charDB.runningState
+        local origCW = ds.charDB and ds.charDB.customWindow
+        local origActiveArch = ds.activeArchiveId
+
+        -- Isolate history & session for clean testing
+        ds.history = {}
+        if ds.charDB then ds.charDB.sessionHistory = ds.history end
+        ds:SetSessionPinned(true)
+        check("SetSessionPinned(true) persists in charDB", ds:IsSessionPinned() == true and ds.charDB.sessionPinned == true)
+
+        -- Simulate 2-hour (7200s) logout while pinned: session must NOT reset
+        ds.session.elapsed = 1800
+        ds.session.kills = 42
+        ds.session.xpGained = 24000
+        ds.session.mobsKilled = ds.session.mobsKilled or {}
+        ds.session.mobsKilled["Test Orc"] = 42
+        ds.charDB.lastSavedAt = (time and time() or 10000) - 7200
+        ds:OnEnteringWorld(true, false)
+        check("Pinned Session survives 2h logout without resetting", ds.session.elapsed == 1800 and ds.session.kills == 42)
+
+        -- Simulate SaveRunningState + 2h logout + RestoreRunningState while pinned
+        if ESFN.LevelingEconomyEngine and ESFN.CombatEngine and ESFN.MovementEngine then
+            local le = ESFN.LevelingEconomyEngine
+            local ce = ESFN.CombatEngine
+            local me = ESFN.MovementEngine
+            local now = GetTime and GetTime() or 5000
+            le.xpStream:Reset()
+            le.xpStream:Add(500, now - 120)
+            le.xpStream:Add(600, now - 60)
+            le.xpStream:Add(700, now - 10)
+            le.xpStream:FlushSession(now)
+            le.goldWin:Reset()
+            le.goldWin:Add(1000, now - 120)
+            le.goldWin:Add(2000, now - 60)
+            le.goldWin:FlushSessionWelford(now)
+            ce:RecordFightSample("dps", 20, 4000)
+            me.movingSpeedHAC = { n = 4, sum = 28, sumSq = 196, sumLag1 = 147, sumLag2 = 98, prev1 = 7, prev2 = 7, bucketIdx = nil, bucketDist = 0, bucketTime = 0 }
+
+            ds:SaveRunningState()
+            ds.charDB.runningState.savedAt = (time and time() or 10000) - 7200
+            le:ResetRolling()
+            ce:ResetRolling()
+            me:ResetRolling()
+            ds:RestoreRunningState()
+
+            check("Pinned 2h restore expires short rolling xpStream", le.xpStream:GetTotal(3600, now) == 0)
+            check("Pinned 2h restore preserves sessionRenewal without tailGap", le.xpStream.sessionRenewal.n >= 1 and le.xpStream.sessionRenewal.lastSealedTime == nil)
+            check("Pinned 2h restore preserves RollingWindow sessionHAC with paused lag", le.goldWin.sessionHAC.n >= 1 and le.goldWin.sessionHAC.prev1 == nil and le.goldWin.sessionHAC.nextBlockIdx == nil)
+            check("Pinned 2h restore preserves CombatEngine sessionFightRenewal", ce.sessionFightRenewal.dps.n >= 1)
+            check("Pinned 2h restore preserves MovementEngine movingSpeedHAC with paused lag", me.movingSpeedHAC.n == 4 and me.movingSpeedHAC.prev1 == nil)
+        end
+
+        -- Archive & Reset with custom name while pinned
+        local archived = ds:ResetSession({ name = "Level 40-45" })
+        check("ResetSession archives full pinned snapshot with name",
+            archived ~= nil and archived.name == "Level 40-45" and archived.kind == "pinned" and archived.protected == true
+            and type(archived.bucket) == "table" and archived.bucket.kills == 42 and archived.bucket.mobsKilled["Test Orc"] == 42)
+        check("ResetSession clears live session and keeps Pin Session ON", ds.session.kills == 0 and ds.session.elapsed == 0 and ds:IsSessionPinned() == true)
+
+        -- Mutating live session must not mutate archived snapshot
+        ds.session.kills = 999
+        check("Archived bucket is immutable deep copy", archived.bucket.kills == 42)
+
+        -- Protected retention: 25 auto archives must NOT evict protected pinned archive
+        ds:SetSessionPinned(false)
+        for i = 1, 25 do
+            ds.session.elapsed = 120
+            ds.session._archivedThisRun = false
+            ds:ArchiveCurrentSession(true, { kind = "auto", protected = false })
+        end
+        local foundProtected = ds:FindHistoryEntry(archived.sessionId)
+        local autoCount = #ds:GetHistory("auto")
+        check("Protected archive survives 25 auto-session archives", foundProtected ~= nil and autoCount == 20)
+
+        -- Unpinned 2h logout resets session normally
+        ds.session.elapsed = 300
+        ds.session.kills = 15
+        ds.charDB.lastSavedAt = (time and time() or 10000) - 7200
+        ds:OnEnteringWorld(true, false)
+        check("Unpinned Session still resets after 2h logout", ds.session.kills == 0 and ds.session.elapsed == 0)
+
+        -- Archive Custom Window
+        ds:ResetCustomWindow()
+        ds:StartCustomWindow()
+        ds.custom.elapsed = 600
+        ds.custom.kills = 18
+        ds.custom.xpGained = 9000
+        ds:StopCustomWindow()
+        local cwEntry = ds:ArchiveCustomWindow("SM Armory Run")
+        check("ArchiveCustomWindow saves protected kind='custom' snapshot",
+            cwEntry ~= nil and cwEntry.kind == "custom" and cwEntry.protected == true and cwEntry.name == "SM Armory Run" and cwEntry.bucket.kills == 18)
+
+        -- Interactive Archive Viewer via GetBucket("archive") & Metrics:Evaluate
+        ds:SetActiveArchive(archived.sessionId)
+        local archBucket = ds:GetBucket("archive")
+        check("GetBucket('archive') returns active archived bucket", archBucket and archBucket.kills == 42 and archBucket.mobsKilled["Test Orc"] == 42)
+        if ESFN.Metrics and ESFN.Metrics.Evaluate then
+            local mobTxt = ESFN.Metrics:Evaluate({ id = "grind.top_mob", timeframe = "archive", labelMode = "none" })
+            check("Metrics:Evaluate works against 'archive' timeframe", type(mobTxt) == "string" and mobTxt:find("Test Orc", 1, true) ~= nil, mobTxt)
+        end
+
+        -- Rename & Delete archive entries
+        check("RenameHistoryEntry updates name", ds:RenameHistoryEntry(archived.sessionId, "Renamed Grind") and archived.name == "Renamed Grind")
+        check("DeleteHistoryEntry removes entry and clears activeArchiveId", ds:DeleteHistoryEntry(archived.sessionId) and ds:FindHistoryEntry(archived.sessionId) == nil and ds.activeArchiveId == nil)
+
+        -- Restore original DB state cleanly
+        if ds.charDB then
+            ds.charDB.sessionPinned = origPinned
+            ds.charDB.session = origSession
+            ds.session = origSession
+            ds.charDB.sessionHistory = origHist
+            ds.history = origHist
+            ds.charDB.lastSavedAt = origLastSaved
+            ds.charDB.runningState = origRS
+            ds.charDB.customWindow = origCW
+            ds.customWindow = origCW
+            ds.custom = origCW and origCW.bucket or nil
+        end
+        ds.activeArchiveId = origActiveArch
+        ds:_SyncWriteBuckets()
+    end
+
     local summary = string.format("SelfTest complete: |cff00ff00%d passed|r, |cffff4444%d failed|r.", passed, failed)
     if ESFN.Print then ESFN:Print(summary) else print(summary) end
     for i = 1, #failures do

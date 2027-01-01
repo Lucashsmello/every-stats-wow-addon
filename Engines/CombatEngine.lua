@@ -336,12 +336,12 @@ function CombatEngine:SerializeState(now)
     }
 end
 
-function CombatEngine:RestoreState(state, now, wallDelta)
+function CombatEngine:RestoreState(state, now, wallDelta, opts)
     if type(state) ~= "table" then return end
-    if self.dpsWin and state.dpsWin then self.dpsWin:Restore(state.dpsWin, now, wallDelta) end
-    if self.hpsWin and state.hpsWin then self.hpsWin:Restore(state.hpsWin, now, wallDelta) end
-    if self.dtpsWin and state.dtpsWin then self.dtpsWin:Restore(state.dtpsWin, now, wallDelta) end
-    if self.apmStream and state.apmStream then self.apmStream:Restore(state.apmStream, now, wallDelta) end
+    local sessionOnly = opts and opts.sessionOnly == true
+    if self.apmStream and state.apmStream then
+        self.apmStream:Restore(state.apmStream, now, wallDelta, opts)
+    end
     if type(state.sessionFightRenewal) == "table" then
         self.sessionFightRenewal = {
             dps = copyRenewal(state.sessionFightRenewal.dps),
@@ -349,13 +349,29 @@ function CombatEngine:RestoreState(state, now, wallDelta)
             dtps = copyRenewal(state.sessionFightRenewal.dtps),
         }
     end
-    self.lastFightDPS = state.lastFightDPS or 0
-    self.lastFightHPS = state.lastFightHPS or 0
-    self.lastFightDTPS = state.lastFightDTPS or 0
-    self.lastFightDuration = state.lastFightDuration
-    self.lastFightDPSBuckets = copyNumberArray(state.lastFightDPSBuckets)
-    self.lastFightHPSBuckets = copyNumberArray(state.lastFightHPSBuckets)
-    self.lastFightDTPSBuckets = copyNumberArray(state.lastFightDTPSBuckets)
+    if sessionOnly then
+        if self.dpsWin then self.dpsWin:Reset() end
+        if self.hpsWin then self.hpsWin:Reset() end
+        if self.dtpsWin then self.dtpsWin:Reset() end
+        self.lastFightDPS = 0
+        self.lastFightHPS = 0
+        self.lastFightDTPS = 0
+        self.lastFightDuration = nil
+        self.lastFightDPSBuckets = nil
+        self.lastFightHPSBuckets = nil
+        self.lastFightDTPSBuckets = nil
+    else
+        if self.dpsWin and state.dpsWin then self.dpsWin:Restore(state.dpsWin, now, wallDelta) end
+        if self.hpsWin and state.hpsWin then self.hpsWin:Restore(state.hpsWin, now, wallDelta) end
+        if self.dtpsWin and state.dtpsWin then self.dtpsWin:Restore(state.dtpsWin, now, wallDelta) end
+        self.lastFightDPS = state.lastFightDPS or 0
+        self.lastFightHPS = state.lastFightHPS or 0
+        self.lastFightDTPS = state.lastFightDTPS or 0
+        self.lastFightDuration = state.lastFightDuration
+        self.lastFightDPSBuckets = copyNumberArray(state.lastFightDPSBuckets)
+        self.lastFightHPSBuckets = copyNumberArray(state.lastFightHPSBuckets)
+        self.lastFightDTPSBuckets = copyNumberArray(state.lastFightDTPSBuckets)
+    end
 end
 
 function CombatEngine:RecordFightSample(channel, duration, total)

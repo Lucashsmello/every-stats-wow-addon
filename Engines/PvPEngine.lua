@@ -60,9 +60,9 @@ function PvPEngine:SerializeState(now)
     return { honorStream = self.honorStream:Serialize(now) }
 end
 
-function PvPEngine:RestoreState(state, now, wallDelta)
+function PvPEngine:RestoreState(state, now, wallDelta, opts)
     if type(state) ~= "table" then return end
     if self.honorStream and state.honorStream then
-        self.honorStream:Restore(state.honorStream, now, wallDelta)
+        self.honorStream:Restore(state.honorStream, now, wallDelta, opts)
     end
 end

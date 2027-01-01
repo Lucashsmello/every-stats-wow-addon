@@ -342,11 +342,11 @@ function LevelingEconomyEngine:SerializeState(now)
     }
 end
 
-function LevelingEconomyEngine:RestoreState(state, now, wallDelta)
+function LevelingEconomyEngine:RestoreState(state, now, wallDelta, opts)
     if type(state) ~= "table" then return end
     for _, key in ipairs({ "xpStream", "mobXpStream", "questXpStream", "killsStream", "lootValStream", "repStream", "consumableStream", "goldWin" }) do
         if self[key] and state[key] then
-            self[key]:Restore(state[key], now, wallDelta)
+            self[key]:Restore(state[key], now, wallDelta, opts)
         end
     end
 end

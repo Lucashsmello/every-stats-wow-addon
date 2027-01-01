@@ -32,6 +32,12 @@ function OptionsFrame:Init()
     self.frame = nil
     self:RegisterBlizzardSettings()
     self:CreateMinimapButton()
+
+    if ESFN.DataStore and ESFN.DataStore.OnSessionPinChanged then
+        ESFN.DataStore:OnSessionPinChanged(function()
+            self:Refresh()
+        end)
+    end
 end
 
 function OptionsFrame:RegisterBlizzardSettings()
@@ -76,17 +82,30 @@ function OptionsFrame:RegisterBlizzardSettings()
         ESFN.SetButtonStyle(btn, db.minimap.hide and "negative" or "positive")
     end)
     mmBtn:SetPoint("LEFT", lockBtn, "RIGHT", 12, 0)
+
+    local pinSessBtn = makeBtn(panel, "Pin Session: OFF", 170, 26, function(btn)
+        if not ESFN.DataStore then return end
+        local pinned = ESFN.DataStore:ToggleSessionPinned()
+        ESFN:Print(pinned and ESFN.L["SESSION_PINNED_ON_MSG"] or ESFN.L["SESSION_PINNED_OFF_MSG"])
+        btn.fs:SetText("Pin Session: " .. (pinned and "ON" or "OFF"))
+        ESFN.SetButtonStyle(btn, pinned and "selected_gold" or "default")
+    end)
+    pinSessBtn:SetPoint("TOPLEFT", lockBtn, "BOTTOMLEFT", 0, -12)
+
     panel:SetScript("OnShow", function()
         local db = ESFN.DataStore and ESFN.DataStore.globalDB
         local hidden = db and db.minimap and db.minimap.hide
         mmBtn.fs:SetText("Minimap Button: " .. (hidden and "OFF" or "ON"))
         ESFN.SetButtonStyle(mmBtn, hidden and "negative" or "positive")
+        local pinned = ESFN.DataStore and ESFN.DataStore:IsSessionPinned()
+        pinSessBtn.fs:SetText("Pin Session: " .. (pinned and "ON" or "OFF"))
+        ESFN.SetButtonStyle(pinSessBtn, pinned and "selected_gold" or "default")
     end)
 
     local hint = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    hint:SetPoint("TOPLEFT", lockBtn, "BOTTOMLEFT", 0, -20)
+    hint:SetPoint("TOPLEFT", pinSessBtn, "BOTTOMLEFT", 0, -20)
     hint:SetTextColor(0.7, 0.7, 0.7)
-    hint:SetText("Slash commands: /esfn stats  |  /esfn config  |  /esfn unlock  |  /esfn minimap  |  /esfn help")
+    hint:SetText("Slash commands: /esfn stats  |  /esfn config  |  /esfn pin  |  /esfn reset [name]  |  /esfn help")
 
     if Settings and Settings.RegisterCanvasLayoutCategory and Settings.RegisterAddOnCategory then
         local category = Settings.RegisterCanvasLayoutCategory(panel, "Everything Stats For Nerds")
@@ -764,6 +783,53 @@ function OptionsFrame:CreateFrame()
     end)
     impBtn:SetPoint("LEFT", expBtn, "RIGHT", 6, 0)
 
+    -- Session Persistence (Pinned Session) Card
+    local sessCard = ESFN.CreateBackdropFrame("Frame", nil, engineView)
+    sessCard:SetSize(788, 108)
+    sessCard:SetPoint("TOPLEFT", ieCard, "BOTTOMLEFT", 0, -14)
+    if sessCard.SetBackdrop then
+        sessCard:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
+        sessCard:SetBackdropColor(0.08, 0.10, 0.14, 0.9)
+        sessCard:SetBackdropBorderColor(0.22, 0.30, 0.42, 0.9)
+    end
+
+    local sessHdr = sessCard:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    sessHdr:SetPoint("TOPLEFT", 14, -12)
+    sessHdr:SetText("Session Persistence (Pinned Session Mode)")
+
+    local sessDesc = sessCard:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    sessDesc:SetPoint("TOPLEFT", 14, -32)
+    sessDesc:SetPoint("TOPRIGHT", -14, -32)
+    sessDesc:SetJustifyH("LEFT")
+    sessDesc:SetWordWrap(true)
+    sessDesc:SetText("When pinned, Session counters and CI accumulators persist across logouts using online playtime only (offline time is excluded) until you Archive & Reset. Saved runs are protected in History.")
+
+    f.pinSessToggleBtn = makeBtn(sessCard, "Pin Session: OFF", 148, 22, function()
+        if ESFN.DataStore then
+            local pinned = ESFN.DataStore:ToggleSessionPinned()
+            ESFN:Print(pinned and ESFN.L["SESSION_PINNED_ON_MSG"] or ESFN.L["SESSION_PINNED_OFF_MSG"])
+            self:Refresh()
+        end
+    end)
+    f.pinSessToggleBtn:SetPoint("TOPLEFT", 14, -70)
+
+    local openHistBtn = makeBtn(sessCard, "Browse History", 122, 22, function()
+        f:Hide()
+        if ESFN.Dashboard then
+            ESFN.Dashboard:OpenToTab("history")
+        end
+    end)
+    openHistBtn:SetPoint("LEFT", f.pinSessToggleBtn, "RIGHT", 8, 0)
+
+    local archiveResetBtn = makeBtn(sessCard, "Archive & Reset Session", 156, 22, function()
+        f:Hide()
+        if ESFN.Dashboard then
+            ESFN.Dashboard:OpenToTab("overview")
+            ESFN.Dashboard:ShowResetConfirmModal()
+        end
+    end, { style = "danger" })
+    archiveResetBtn:SetPoint("LEFT", openHistBtn, "RIGHT", 8, 0)
+
     f:SetScript("OnHide", function()
         if f.presetModal then f.presetModal:Hide() end
         if f.confirmModal then f.confirmModal:Hide() end
@@ -1397,6 +1463,12 @@ function OptionsFrame:Refresh()
         ESFN.SetButtonStyle(f.undoBtn, canUndo and "selected_gold" or "default")
         ESFN.SetButtonEnabled(f.undoBtn, canUndo, 0.35)
     end
+    if f.pinSessToggleBtn and ESFN.DataStore then
+        local pinned = ESFN.DataStore:IsSessionPinned()
+        f.pinSessToggleBtn.fs:SetText("Pin Session: " .. (pinned and "ON" or "OFF"))
+        ESFN.SetButtonStyle(f.pinSessToggleBtn, pinned and "selected_gold" or "default")
+    end
+
     if f.bootToggleBtn then
         local b = pm:GetBootstrapConfig()
         local on = b.enabled and true or false

@@ -55,10 +55,10 @@ function ProfessionsEngine:SerializeState(now)
     return { nodesStream = self.nodesStream:Serialize(now) }
 end
 
-function ProfessionsEngine:RestoreState(state, now, wallDelta)
+function ProfessionsEngine:RestoreState(state, now, wallDelta, opts)
     if type(state) ~= "table" then return end
     if self.nodesStream and state.nodesStream then
-        self.nodesStream:Restore(state.nodesStream, now, wallDelta)
+        self.nodesStream:Restore(state.nodesStream, now, wallDelta, opts)
     end
 end
 

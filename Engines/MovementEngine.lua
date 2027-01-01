@@ -98,27 +98,39 @@ function MovementEngine:SerializeState(now)
     }
 end
 
-function MovementEngine:RestoreState(state, now, wallDelta)
+function MovementEngine:RestoreState(state, now, wallDelta, opts)
     if type(state) ~= "table" then return end
+    local sessionOnly = opts and opts.sessionOnly == true
     if self.jumpStream and state.jumpStream then
-        self.jumpStream:Restore(state.jumpStream, now, wallDelta)
+        self.jumpStream:Restore(state.jumpStream, now, wallDelta, opts)
     end
-    if self.speedSamples and state.speedSamples then
-        self.speedSamples:Restore(state.speedSamples, now, wallDelta)
-    end
-    if self.speedTimeSamples and state.speedTimeSamples then
-        self.speedTimeSamples:Restore(state.speedTimeSamples, now, wallDelta)
+    if not sessionOnly then
+        if self.speedSamples and state.speedSamples then
+            self.speedSamples:Restore(state.speedSamples, now, wallDelta)
+        end
+        if self.speedTimeSamples and state.speedTimeSamples then
+            self.speedTimeSamples:Restore(state.speedTimeSamples, now, wallDelta)
+        end
+    else
+        if self.speedSamples then self.speedSamples:Reset() end
+        if self.speedTimeSamples then self.speedTimeSamples:Reset() end
     end
     if type(state.movingSpeedHAC) == "table" then
         local dh = state.movingSpeedHAC
+        local prev1 = dh.prev1
+        local prev2 = dh.prev2
+        if sessionOnly then
+            prev1 = nil
+            prev2 = nil
+        end
         self.movingSpeedHAC = {
             n = dh.n or 0,
             sum = dh.sum or 0,
             sumSq = dh.sumSq or 0,
             sumLag1 = dh.sumLag1 or 0,
             sumLag2 = dh.sumLag2 or 0,
-            prev1 = dh.prev1,
-            prev2 = dh.prev2,
+            prev1 = prev1,
+            prev2 = prev2,
             bucketIdx = nil,
             bucketDist = 0,
             bucketTime = 0,

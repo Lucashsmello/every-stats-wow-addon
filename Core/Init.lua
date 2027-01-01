@@ -8,6 +8,7 @@ ESFN.debug = false
 
 _G.BINDING_HEADER_ESFN = "Everything Stats For Nerds"
 _G.BINDING_NAME_ESFN_TOGGLE_CUSTOM_WINDOW = (ESFN.L and ESFN.L["BINDING_TOGGLE_CUSTOM_WINDOW"]) or "Start / Stop Custom Time Window"
+_G.BINDING_NAME_ESFN_TOGGLE_SESSION_PIN = (ESFN.L and ESFN.L["BINDING_TOGGLE_SESSION_PIN"]) or "Toggle Pinned Session Mode"
 
 -- Safe WoW 12.0 / Forever 16001 secret-value guards
 function ESFN.IsSecret(value)
@@ -371,8 +372,9 @@ function ESFN:HandleSlashCommand(raw)
         self:Print("  |cffffd100/esfn ci [toggle|90|95|99]|r — Toggle or set Confidence Interval level")
         self:Print("  |cffffd100/esfn bootstrap [on|off|low|medium|heavy]|r — Toggle & tune Bootstrap CI")
         self:Print("  |cffffd100/esfn track <Item Name> <Drop%>|r — Pin a drop odds target")
-        self:Print("  |cffffd100/esfn window [start|stop|reset|toggle|bar]|r — Control custom time window")
-        self:Print("  |cffffd100/esfn reset|r — Reset current session stats")
+        self:Print("  |cffffd100/esfn window [start|stop|reset|save|toggle|bar]|r — Control custom time window")
+        self:Print("  |cffffd100/esfn pin [on|off]|r — Toggle Pinned Session (persist across logouts, playtime only)")
+        self:Print("  |cffffd100/esfn reset [name]|r — Archive (optional name) & reset current session")
         self:Print("  |cffffd100/esfn selftest|r — Run built-in statistical & serializer unit tests")
     elseif cmd == "stats" or cmd == "dashboard" then
         if self.Dashboard then self.Dashboard:Toggle() end
@@ -439,7 +441,8 @@ function ESFN:HandleSlashCommand(raw)
         end
         self:Print(self.L["TRACK_USAGE_MSG"])
     elseif cmd == "window" or cmd == "win" then
-        local arg = rest:lower()
+        local sub, subRest = rest:match("^(%S+)%s*(.-)$")
+        local arg = sub and sub:lower() or ""
         if arg == "start" then
             if self.DataStore then
                 self.DataStore:StartCustomWindow()
@@ -455,6 +458,18 @@ function ESFN:HandleSlashCommand(raw)
             if self.DataStore then
                 self.DataStore:ResetCustomWindow()
                 self:Print(self.L["WINDOW_RESET_MSG"])
+            end
+        elseif arg == "save" or arg == "archive" then
+            if self.DataStore then
+                local saveName = (subRest and subRest ~= "") and subRest or nil
+                local entry = self.DataStore:ArchiveCustomWindow(saveName)
+                if entry then
+                    local label = entry.name or (entry.date .. " " .. entry.time)
+                    self:Print(string.format(self.L["CUSTOM_ARCHIVED_MSG"], label))
+                    if self.Dashboard then self.Dashboard:Refresh() end
+                else
+                    self:Print(self.L["CUSTOM_ARCHIVE_EMPTY_MSG"])
+                end
             end
         elseif arg == "bar" then
             if self.ProfileManager then
@@ -473,10 +488,30 @@ function ESFN:HandleSlashCommand(raw)
                 end
             end
         end
+    elseif cmd == "pin" or cmd == "persist" then
+        if self.DataStore then
+            local arg = rest:lower()
+            local pinned
+            if arg == "on" or arg == "1" or arg == "true" then
+                pinned = self.DataStore:SetSessionPinned(true)
+            elseif arg == "off" or arg == "0" or arg == "false" then
+                pinned = self.DataStore:SetSessionPinned(false)
+            else
+                pinned = self.DataStore:ToggleSessionPinned()
+            end
+            self:Print(pinned and self.L["SESSION_PINNED_ON_MSG"] or self.L["SESSION_PINNED_OFF_MSG"])
+        end
     elseif cmd == "reset" then
         if self.DataStore then
-            self.DataStore:ResetSession()
-            self:Print(self.L["SESSION_RESET_MSG"])
+            local saveName = (rest and rest ~= "") and rest or nil
+            local entry = self.DataStore:ResetSession({ name = saveName })
+            if entry then
+                local label = entry.name or (entry.date .. " " .. entry.time)
+                self:Print(string.format(self.L["SESSION_ARCHIVED_MSG"], label))
+            else
+                self:Print(self.L["SESSION_RESET_MSG"])
+            end
+            if self.Dashboard then self.Dashboard:Refresh() end
         end
     elseif cmd == "selftest" or cmd == "test" then
         if self.SelfTest then

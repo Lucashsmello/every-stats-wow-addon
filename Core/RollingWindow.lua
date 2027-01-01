@@ -375,12 +375,44 @@ function RollingWindow:Serialize(now)
 end
 
 -- Restores a serialized RollingWindow, shifting timestamps back by wallDelta seconds (offline/reload time).
-function RollingWindow:Restore(data, now, wallDelta)
+-- When opts.sessionOnly is true (e.g. Pinned Session after >5m logout), short rolling buckets start fresh
+-- while sessionWelford and sessionHAC are preserved with paused continuity (zero offline buckets flushed).
+function RollingWindow:Restore(data, now, wallDelta, opts)
     if type(data) ~= "table" then return end
     if data.bSec and data.bSec ~= self.bucketSeconds then return end
     now = now or (GetTime and GetTime() or 0)
     wallDelta = math.max(0, wallDelta or 0)
     self:Reset()
+
+    if opts and opts.sessionOnly then
+        if type(data.welford) == "table" then
+            local dw = data.welford
+            self.sessionWelford = {
+                n = dw.n or 0,
+                mean = dw.mean or 0,
+                m2 = dw.m2 or 0,
+                nextCloseIdx = nil,
+            }
+        end
+        if type(data.hac) == "table" then
+            local dh = data.hac
+            local h = self.sessionHAC
+            self.sessionHAC = {
+                blockSeconds = h.blockSeconds,
+                n = dh.n or 0,
+                sum = dh.sum or 0,
+                sumSq = dh.sumSq or 0,
+                sumLag1 = dh.sumLag1 or 0,
+                sumLag2 = dh.sumLag2 or 0,
+                prev1 = nil,
+                prev2 = nil,
+                nextBlockIdx = nil,
+            }
+        end
+        self._cacheToken = {}
+        return
+    end
+
     if type(data.firstRel) ~= "number" then return end
 
     local anchorNow = now - wallDelta

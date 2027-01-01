@@ -160,6 +160,67 @@ local function ensureFields(dst, template)
     end
 end
 
+local MAX_AUTO_HISTORY = 20
+local MAX_PROTECTED_HISTORY = 50
+
+local function deepCopyBucket(src)
+    if type(src) ~= "table" then return src end
+    local copy = {}
+    for k, v in pairs(src) do
+        if k ~= "_sessionId" and k ~= "_archivedThisRun" then
+            if type(v) == "table" then
+                copy[k] = deepCopyBucket(v)
+            else
+                copy[k] = v
+            end
+        end
+    end
+    return copy
+end
+
+local function computeBucketLuckZ(bucket)
+    if not bucket or not ESFN.LuckMath then return 0 end
+    local critZ, _, critReady = ESFN.LuckMath.PoissonBinomialZ(
+        bucket.critHits or 0,
+        bucket.critExpectedSum or 0,
+        bucket.critVarianceSum or 0,
+        bucket.critAttempts or 0
+    )
+    local rc = bucket.rollCount or 0
+    local avgMax = (rc > 0 and (bucket.rollMaxSum or 0) > 0) and (bucket.rollMaxSum / rc) or 100
+    local rollZ, _, rollReady = ESFN.LuckMath.UniformRollZ(bucket.rollSum or 0, rc, avgMax)
+    local totalZ, _, ready = ESFN.LuckMath.StoufferCombine({
+        { z = critZ, weight = 1.0, ready = critReady },
+        { z = rollZ, weight = 1.0, ready = rollReady },
+    })
+    return ready and totalZ or 0
+end
+
+local function trimHistory(history)
+    if type(history) ~= "table" then return end
+    local protectedCount = 0
+    local autoCount = 0
+    local i = 1
+    while i <= #history do
+        local entry = history[i]
+        if entry and entry.protected then
+            protectedCount = protectedCount + 1
+            if protectedCount > MAX_PROTECTED_HISTORY then
+                table.remove(history, i)
+            else
+                i = i + 1
+            end
+        else
+            autoCount = autoCount + 1
+            if autoCount > MAX_AUTO_HISTORY then
+                table.remove(history, i)
+            else
+                i = i + 1
+            end
+        end
+    end
+end
+
 function DataStore:Init()
     _G.EverythingStatsForNerdsDB = _G.EverythingStatsForNerdsDB or {}
     _G.EverythingStatsForNerdsCharDB = _G.EverythingStatsForNerdsCharDB or {}
@@ -175,6 +236,7 @@ function DataStore:Init()
 
     self.charDB.sessionHistory = self.charDB.sessionHistory or {}
     self.charDB.heatmap = self.charDB.heatmap or {}
+    self.charDB.sessionPinned = self.charDB.sessionPinned == true
 
     if not self.charDB.session then
         self.charDB.session = newStatBucket()
@@ -187,6 +249,8 @@ function DataStore:Init()
     self.account = self.globalDB.accountTotals
     self.history = self.charDB.sessionHistory
     self.heatmap = self.charDB.heatmap
+    self.activeArchiveId = nil
+    self._archiveSeq = self._archiveSeq or 0
 
     if not self.charDB.customWindow then
         self.charDB.customWindow = {
@@ -211,10 +275,47 @@ function DataStore:_SyncWriteBuckets()
     self.customWindowActive = self.customWindow ~= nil and self.customWindow.active == true
 end
 
+-- Per-character Pinned Session mode (playtime-only persistence across logouts)
+function DataStore:IsSessionPinned()
+    return self.charDB ~= nil and self.charDB.sessionPinned == true
+end
+
+function DataStore:NotifySessionPinChanged()
+    if self.sessionPinListeners then
+        local pinned = self:IsSessionPinned()
+        for _, fn in ipairs(self.sessionPinListeners) do
+            pcall(fn, pinned)
+        end
+    end
+end
+
+function DataStore:OnSessionPinChanged(fn)
+    if type(fn) ~= "function" then return end
+    self.sessionPinListeners = self.sessionPinListeners or {}
+    table.insert(self.sessionPinListeners, fn)
+end
+
+function DataStore:SetSessionPinned(pinned)
+    if not self.charDB then self:Init() end
+    local nextVal = pinned and true or false
+    if self.charDB.sessionPinned ~= nextVal then
+        self.charDB.sessionPinned = nextVal
+        self:NotifySessionPinChanged()
+    end
+    return nextVal
+end
+
+function DataStore:ToggleSessionPinned()
+    return self:SetSessionPinned(not self:IsSessionPinned())
+end
+
 function DataStore:OnEnteringWorld(isInitialLogin, isReloadingUi)
     if not self.charDB then self:Init() end
-    -- Preserve session across /reload; start fresh on true initial login
+    -- Preserve session across /reload, and permanently across logouts while Pinned Session mode is ON
     if isInitialLogin and not isReloadingUi then
+        if self:IsSessionPinned() then
+            return
+        end
         local now = time and time() or 0
         local lastSaved = self.charDB.lastSavedAt
         -- Continue session if user relogged within 5 minutes; skip reset on brand-new character
@@ -228,7 +329,10 @@ function DataStore:SaveSessionTimestamp()
     if self.charDB then
         self.charDB.lastSavedAt = time and time() or 0
         self:SaveRunningState()
-        self:ArchiveCurrentSession(false)
+        -- Active Pinned Sessions wait to be archived when explicitly cleared/saved
+        if not self:IsSessionPinned() then
+            self:ArchiveCurrentSession(false)
+        end
     end
 end
 
@@ -260,71 +364,243 @@ function DataStore:SaveRunningState()
     self.charDB.runningState = rs
 end
 
--- Restores running rolling windows and EventStreams after /reload (within the 5-minute relog grace window).
+-- Restores running rolling windows and EventStreams after /reload (within the 5-minute relog grace window),
+-- or restores ONLY paused session CI accumulators when Pinned Session mode survives a >5-minute logout.
 function DataStore:RestoreRunningState()
     if not self.charDB or type(self.charDB.runningState) ~= "table" then return end
     local rs = self.charDB.runningState
     local wallNow = time and time() or 0
     local wallDelta = (type(rs.savedAt) == "number") and math.max(0, wallNow - rs.savedAt) or 0
+    local restoreOpts = nil
     if wallDelta > 300 then
-        self.charDB.runningState = nil
-        return
+        if self:IsSessionPinned() then
+            restoreOpts = { sessionOnly = true }
+        else
+            self.charDB.runningState = nil
+            return
+        end
     end
     local now = GetTime and GetTime() or 0
     for _, entry in ipairs(RUNNING_ENGINES) do
         local eng = ESFN[entry.mod]
         local state = rs[entry.key]
         if eng and eng.RestoreState and type(state) == "table" then
-            pcall(eng.RestoreState, eng, state, now, wallDelta)
+            pcall(eng.RestoreState, eng, state, now, wallDelta, restoreOpts)
         end
     end
 end
 
-function DataStore:ArchiveCurrentSession(force)
-    local s = self.session
-    if not s then return end
-    if not force and (s.elapsed or 0) < 60 then return end
-    if not s._sessionId then
-        s._sessionId = tostring(s.startedAt or 0) .. "_" .. tostring(math.random(100000, 999999))
+function DataStore:ArchiveBucket(bucket, opts)
+    if not bucket then return nil end
+    opts = opts or {}
+    local force = opts.force == true
+    local elapsed = bucket.elapsed or 0
+    local trimmedName = type(opts.name) == "string" and opts.name:match("^%s*(.-)%s*$") or nil
+    if trimmedName == "" then trimmedName = nil end
+
+    if not force and elapsed < 60 then return nil end
+
+    local nowSec = time and time() or 0
+    self._archiveSeq = (self._archiveSeq or 0) + 1
+
+    local sessionId = opts.sessionId
+    if not sessionId or force then
+        sessionId = tostring(nowSec) .. "_" .. tostring(self._archiveSeq) .. "_" .. tostring(math.random(100000, 999999))
     end
 
-    local luckZ = 0
-    if ESFN.LuckEngine and ESFN.LuckEngine.GetCompositeLuck then
-        local res = ESFN.LuckEngine:GetCompositeLuck("session")
-        if res and res.ready then luckZ = res.z end
-    end
+    local kind = opts.kind or "auto"
+    local isProtected = opts.protected == true or kind == "pinned" or kind == "custom" or trimmedName ~= nil
 
     local entry = {
-        sessionId = s._sessionId,
+        sessionId = sessionId,
+        name = trimmedName,
+        kind = kind,
+        protected = isProtected,
+        startedAt = bucket.startedAt or nowSec,
+        archivedAt = nowSec,
         date = date and date("%Y-%m-%d") or "today",
         time = date and date("%H:%M") or "00:00",
-        duration = math.floor(s.elapsed or 0),
-        xpGained = s.xpGained or 0,
-        xpPerHour = (s.elapsed and s.elapsed > 0) and ((s.xpGained or 0) / s.elapsed * 3600) or 0,
-        goldNet = s.goldNet or 0,
-        kills = s.kills or 0,
-        deaths = s.deaths or 0,
-        critPct = (s.critAttempts and s.critAttempts > 0) and ((s.critHits or 0) / s.critAttempts * 100) or 0,
-        luckZ = luckZ,
-        roguesKilled = s.roguesKilled or 0,
+        duration = math.floor(elapsed),
+        xpGained = bucket.xpGained or 0,
+        xpPerHour = (elapsed > 0) and ((bucket.xpGained or 0) / elapsed * 3600) or 0,
+        goldNet = bucket.goldNet or 0,
+        kills = bucket.kills or 0,
+        deaths = bucket.deaths or 0,
+        critPct = ((bucket.critAttempts or 0) > 0) and (((bucket.critHits or 0) / bucket.critAttempts) * 100) or 0,
+        luckZ = computeBucketLuckZ(bucket),
+        roguesKilled = bucket.roguesKilled or 0,
+        bucket = deepCopyBucket(bucket),
     }
 
     self.history = self.history or {}
-    if s._archivedThisRun and not force then
-        if self.history[1] and self.history[1].sessionId == s._sessionId then
-            self.history[1] = entry
+    if opts.updateInPlace and not force then
+        for i = 1, #self.history do
+            if self.history[i] and self.history[i].sessionId == sessionId then
+                self.history[i] = entry
+                if self.charDB then self.charDB.sessionHistory = self.history end
+                return entry
+            end
         end
-        return
     end
-    s._archivedThisRun = true
 
     table.insert(self.history, 1, entry)
-    while #self.history > 20 do
-        table.remove(self.history)
+    trimHistory(self.history)
+    if self.charDB then
+        self.charDB.sessionHistory = self.history
+    end
+    return entry
+end
+
+function DataStore:ArchiveCurrentSession(force, opts)
+    local s = self.session
+    if not s then return nil end
+    opts = opts or {}
+    local isForced = force == true or opts.force == true
+    local trimmedName = type(opts.name) == "string" and opts.name:match("^%s*(.-)%s*$") or nil
+    if trimmedName == "" then trimmedName = nil end
+
+    if not isForced and (s.elapsed or 0) < 60 then return nil end
+    if not s._sessionId then
+        self._archiveSeq = (self._archiveSeq or 0) + 1
+        s._sessionId = tostring(s.startedAt or 0) .. "_" .. tostring(self._archiveSeq) .. "_" .. tostring(math.random(100000, 999999))
+    end
+
+    local kind = opts.kind or ((self:IsSessionPinned() and isForced) and "pinned" or "auto")
+    local isProtected = opts.protected
+    if isProtected == nil then
+        isProtected = (kind == "pinned") or (trimmedName ~= nil)
+    end
+
+    local updateInPlace = (s._archivedThisRun == true) and not isForced
+    local entry = self:ArchiveBucket(s, {
+        force = isForced,
+        name = trimmedName,
+        kind = kind,
+        protected = isProtected,
+        sessionId = s._sessionId,
+        updateInPlace = updateInPlace,
+    })
+    if entry then
+        s._archivedThisRun = true
+    end
+    return entry
+end
+
+function DataStore:ArchiveCustomWindow(name)
+    local b = self:GetCustomBucket()
+    if not b then return nil end
+    local hasData = (b.elapsed or 0) > 0 or (b.kills or 0) > 0 or (b.xpGained or 0) > 0 or (b.goldNet or 0) ~= 0 or (b.distanceYards or 0) > 0
+    if not hasData then return nil end
+    return self:ArchiveBucket(b, {
+        force = true,
+        name = name,
+        kind = "custom",
+        protected = true,
+    })
+end
+
+function DataStore:GetHistory(filter)
+    local all = self.history or {}
+    if not filter or filter == "all" then
+        return all
+    end
+    local out = {}
+    for i = 1, #all do
+        local h = all[i]
+        if h then
+            if filter == "saved" and h.protected then
+                out[#out + 1] = h
+            elseif filter == "auto" and not h.protected then
+                out[#out + 1] = h
+            end
+        end
+    end
+    return out
+end
+
+function DataStore:FindHistoryEntry(sessionId)
+    if not sessionId then return nil, nil end
+    local hist = self.history or {}
+    for i = 1, #hist do
+        if hist[i] and hist[i].sessionId == sessionId then
+            return hist[i], i
+        end
+    end
+    return nil, nil
+end
+
+function DataStore:RenameHistoryEntry(sessionId, newName)
+    local entry = self:FindHistoryEntry(sessionId)
+    if not entry then return false end
+    local trimmed = type(newName) == "string" and newName:match("^%s*(.-)%s*$") or ""
+    if trimmed == "" then
+        entry.name = nil
+    else
+        entry.name = trimmed
+        entry.protected = true
+    end
+    return true
+end
+
+function DataStore:DeleteHistoryEntry(sessionId)
+    local _, idx = self:FindHistoryEntry(sessionId)
+    if not idx then return false end
+    table.remove(self.history, idx)
+    if self.activeArchiveId == sessionId then
+        self.activeArchiveId = nil
     end
     if self.charDB then
         self.charDB.sessionHistory = self.history
     end
+    return true
+end
+
+function DataStore:SetActiveArchive(sessionId)
+    if not sessionId then
+        self.activeArchiveId = nil
+        return nil
+    end
+    local entry = self:FindHistoryEntry(sessionId)
+    if not entry then
+        self.activeArchiveId = nil
+        return nil
+    end
+    self.activeArchiveId = sessionId
+    return entry
+end
+
+function DataStore:GetActiveArchive()
+    if not self.activeArchiveId then return nil end
+    return self:FindHistoryEntry(self.activeArchiveId)
+end
+
+function DataStore:ClearActiveArchive()
+    self.activeArchiveId = nil
+end
+
+function DataStore:GetArchiveBucket(entry)
+    entry = entry or self:GetActiveArchive()
+    if not entry then return self.session end
+    if type(entry.bucket) == "table" then
+        if not entry._bucketNormalized then
+            ensureFields(entry.bucket, newStatBucket())
+            entry._bucketNormalized = true
+        end
+        return entry.bucket
+    end
+    -- Legacy summary-only history entry fallback
+    if not entry._legacyBucket then
+        local b = newStatBucket()
+        b.startedAt = entry.startedAt or 0
+        b.elapsed = entry.duration or 0
+        b.xpGained = entry.xpGained or 0
+        b.goldNet = entry.goldNet or 0
+        b.kills = entry.kills or 0
+        b.deaths = entry.deaths or 0
+        b.roguesKilled = entry.roguesKilled or 0
+        entry._legacyBucket = b
+    end
+    return entry._legacyBucket
 end
 
 function DataStore:RecordHeatmapTick(dt, xpDelta, killDelta, deathDelta)
@@ -366,9 +642,27 @@ function DataStore:GetPersonalBests()
     return best
 end
 
-function DataStore:ResetSession()
-    self:ArchiveCurrentSession(false)
-    -- Preserve pinned drop targets across session resets
+function DataStore:ResetSession(opts)
+    opts = opts or {}
+    local archived = nil
+    if not opts.skipArchive then
+        local isPinned = self:IsSessionPinned()
+        local hasName = type(opts.name) == "string" and opts.name:match("%S") ~= nil
+        local s = self.session
+        local hasAnyData = s and ((s.elapsed or 0) > 0 or (s.kills or 0) > 0 or (s.xpGained or 0) > 0 or (s.goldNet or 0) ~= 0 or (s.distanceYards or 0) > 0)
+        if isPinned or hasName then
+            if hasAnyData then
+                archived = self:ArchiveCurrentSession(true, {
+                    name = opts.name,
+                    kind = isPinned and "pinned" or "auto",
+                    protected = true,
+                })
+            end
+        else
+            archived = self:ArchiveCurrentSession(false)
+        end
+    end
+    -- Preserve pinned drop targets and sessionPinned flag across session resets
     local savedTargets = {}
     if self.session and self.session.dropTargets then
         for name, info in pairs(self.session.dropTargets) do
@@ -388,6 +682,7 @@ function DataStore:ResetSession()
     if ESFN.PvPEngine and ESFN.PvPEngine.ResetRolling then ESFN.PvPEngine:ResetRolling() end
     if ESFN.ProfessionsEngine and ESFN.ProfessionsEngine.ResetRolling then ESFN.ProfessionsEngine:ResetRolling() end
     if ESFN.SocialQuirkyEngine and ESFN.SocialQuirkyEngine.ResetRolling then ESFN.SocialQuirkyEngine:ResetRolling() end
+    return archived
 end
 
 -- Custom Time Window lifecycle (stopwatch-style, persisted in charDB across /reload)
@@ -574,7 +869,7 @@ function DataStore:RecordRogueKill()
     end
 end
 
--- Helper to fetch the right bucket for a timeframe ("session" | "custom" | "alltime" | "account")
+-- Helper to fetch the right bucket for a timeframe ("session" | "custom" | "archive" | "alltime" | "account")
 function DataStore:GetBucket(timeframe)
     if timeframe == "alltime" then
         return self.lifetime
@@ -582,6 +877,8 @@ function DataStore:GetBucket(timeframe)
         return self.account
     elseif timeframe == "custom" then
         return self:GetCustomBucket()
+    elseif timeframe == "archive" then
+        return self:GetArchiveBucket()
     end
     return self.session
 end
